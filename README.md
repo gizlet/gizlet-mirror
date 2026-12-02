@@ -38,6 +38,8 @@ With caching enabled, mount a persistent directory or Docker named volume at `/c
 
 For an API and download mirror, add `-e SERVE_SITE=false` to `docker run`. Requests to `/api/v1/...` and `/assets/...` still work on the mirror domain. Other website paths return `404`. Website links and redirects point to `ORIGIN_DOMAIN`.
 
+Gizlet AI responses stream through the mirror with the model's text and audio intact. The transcription endpoint accepts multipart requests up to 26 MiB, enough for a 25 MiB recording and its form fields.
+
 ## Downloads
 
 The mirror forwards `/assets/...` to the same path on `ORIGIN_DOMAIN`. With the default origin, Gizlet's download service reads files from Cloudflare R2 and handles GitHub fallbacks. With `CACHE_ENABLED=false`, the mirror streams responses from that service and forwards byte-range requests for resume, checksum headers, and the origin's `Cache-Control` headers.
