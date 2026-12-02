@@ -69,6 +69,17 @@ http {
             return 200 '{"tag":"v1.2.3","manifest_url":"https://origin.test/assets/releases/v1.2.3/manifest.json","signature_url":"https://origin.test/assets/releases/v1.2.3/manifest.json.sig"}';
         }
 
+        location = /api/v1/chat/completions {
+            default_type application/json;
+            return 200 '{"content":"https://origin.test/device"}';
+        }
+
+        location = /api/v1/audio/transcriptions {
+            client_max_body_size 26m;
+            default_type application/json;
+            return 200 '{"text":"https://origin.test/device"}';
+        }
+
         location = /assets/redirect {
             return 302 https://origin.test/device;
         }
@@ -119,12 +130,20 @@ request() {
 }
 
 unset SERVE_SITE CACHE_ENABLED S3_BUCKET
+check_ai() {
+  request mirror.test /api/v1/chat/completions -H 'Content-Type: application/json' --data '{"stream":false}'
+  grep -Fxq '{"content":"https://origin.test/device"}' "$work/body"
+  request mirror.test /api/v1/audio/transcriptions -F "file=@$work/recording.wav" -F "model=fixture/asr"
+  grep -Fxq '{"text":"https://origin.test/device"}' "$work/body"
+}
+dd if=/dev/zero of="$work/recording.wav" bs=1048576 count=2 2>/dev/null
 start_mirror
 for attempt in $(seq 1 15); do
   if request mirror.test / 2>/dev/null; then break; fi
   sleep 1
 done
 grep -Fq 'https://mirror.test/api/v1' "$work/body"
+check_ai
 request www.mirror.test /device
 grep -qi '^Location: https://mirror.test/device' "$work/headers"
 curl -fsS --noproxy '*' --max-time 3 --resolve "mirror.test:$http_port:127.0.0.1" \
@@ -170,6 +189,7 @@ for attempt in $(seq 1 15); do
 done
 grep -Fq 'https://origin.test/device' "$work/body"
 grep -Fq 'https://mirror.test/assets/releases/v1.2.3/artifact' "$work/body"
+check_ai
 for host in mirror.test www.mirror.test; do
   request "$host" /device --no-fail
   grep -q '^HTTP/.* 404' "$work/headers"
