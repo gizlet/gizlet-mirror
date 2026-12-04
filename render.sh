@@ -24,16 +24,12 @@ esac
 site_domain="$mirror"
 site_server_names="www.$mirror"
 site_response="301 https://$mirror\$request_uri"
-http_server_names="$mirror www.$mirror gameplay.$mirror"
-gameplay_filter=""
 case "${SERVE_SITE-true}" in
   true) ;;
   false)
     site_domain="$origin"
     site_server_names="www.$mirror"
     site_response=404
-    http_server_names="$mirror www.$mirror"
-    gameplay_filter='/^@GAMEPLAY_BEGIN@$/,/^@GAMEPLAY_END@$/d'
     ;;
   *) echo "SERVE_SITE must be true or false" >&2; exit 2 ;;
 esac
@@ -87,15 +83,12 @@ re() { printf '%s' "$1" | sed 's/\./\\\\./g'; }
 sed \
   -e "$cache_filter" \
   -e '/^@CACHE_.*@$/d' \
-  -e "$gameplay_filter" \
-  -e '/^@GAMEPLAY_.*@$/d' \
   -e "s|@MIRROR_RE@|$(re "$mirror")|g" \
   -e "s|@ORIGIN_RE@|$(re "$origin")|g" \
   -e "s|@MIRROR@|$mirror|g" \
   -e "s|@ORIGIN@|$origin|g" \
   -e "s|@SITE_DOMAIN@|$site_domain|g" \
   -e "s|@SITE_SERVER_NAMES@|$site_server_names|g" \
-  -e "s|@HTTP_SERVER_NAMES@|$http_server_names|g" \
   -e "s|@SITE_RESPONSE@|$site_response|g" \
   -e "s|@SSL_CERT@|$ssl_cert|g" \
   -e "s|@SSL_KEY@|$ssl_key|g" \

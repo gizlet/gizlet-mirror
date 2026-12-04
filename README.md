@@ -4,7 +4,7 @@ Run a Gizlet mirror with an nginx reverse proxy and optional download caching. G
 
 ## Deploy
 
-Point the mirror domain and its `www` and `gameplay` hosts at your server and obtain a TLS certificate for all three names. The mirror domain serves the website, `/api/v1/...`, and `/assets/...`. The `www` host redirects to the mirror domain. The `gameplay` host serves the web games that the site's player (`/play/...`) shows in a sandboxed frame, passed through from the origin's gameplay host without cookies; the origin serves them only for mirrors listed in its `SITE_DOMAINS`.
+Point the mirror domain and its `www` host at your server and obtain a TLS certificate for both names. The mirror domain serves the website, `/api/v1/...`, and `/assets/...`. The `www` host redirects to the mirror domain.
 
 ```sh
 docker run -d --name gizlet-mirror --restart unless-stopped \
@@ -36,7 +36,7 @@ With caching enabled, mount a persistent directory or Docker named volume at `/c
 | `CACHE_MIN_FREE` | `5g` | Free space nginx tries to maintain on the cache filesystem |
 | `CACHE_INACTIVE` | `30d` | Evict entries that have not been accessed for this long |
 
-For an API and download mirror, add `-e SERVE_SITE=false` to `docker run`; it needs no `gameplay` host. Requests to `/api/v1/...` and `/assets/...` still work on the mirror domain. Other website paths return `404`. Website links and redirects point to `ORIGIN_DOMAIN`.
+For an API and download mirror, add `-e SERVE_SITE=false` to `docker run`. Requests to `/api/v1/...` and `/assets/...` still work on the mirror domain. Other website paths return `404`. Website links and redirects point to `ORIGIN_DOMAIN`.
 
 Gizlet AI responses stream through the mirror with the model's text and audio intact. The transcription endpoint accepts multipart requests up to 26 MiB, enough for a 25 MiB recording and its form fields.
 
