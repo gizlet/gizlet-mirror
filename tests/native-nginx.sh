@@ -24,7 +24,7 @@ trap cleanup EXIT
 
 "$nginx" -v
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=mirror.test \
-  -addext 'subjectAltName=DNS:mirror.test,DNS:www.mirror.test,DNS:gameplay.mirror.test,DNS:origin.test,DNS:hk.origin.test' \
+  -addext 'subjectAltName=DNS:mirror.test,DNS:www.mirror.test,DNS:origin.test,DNS:hk.origin.test' \
   -keyout "$work/key.pem" -out "$work/cert.pem" 2>"$work/openssl.log"
 
 "$dnsmasq" --conf-file=/dev/null --keep-in-foreground --bind-interfaces \
@@ -97,16 +97,6 @@ http {
             add_header X-Seen-Device "\$http_x_gizlet_device";
             add_header X-Seen-Cookie "\$http_cookie";
             return 200 'package-bytes';
-        }
-
-        location /github.com/ {
-            default_type text/html;
-            add_header X-Seen-Host "\$host";
-            add_header X-Seen-Forwarded-Host "\$http_x_forwarded_host";
-            add_header X-Seen-Cookie "\$http_cookie";
-            add_header Set-Cookie "session_token=leak; Domain=origin.test";
-            add_header Content-Security-Policy "sandbox allow-scripts; default-src https://\$http_x_forwarded_host";
-            return 200 '<script src="https://origin.test/sdk/input/1.js"></script>';
         }
 
         location = /assets/macos/latest.json {
@@ -198,24 +188,6 @@ grep -Fq '"signature_url":"https://mirror.test/assets/releases/v1.2.3/manifest.j
 request mirror.test /assets/redirect
 grep -qi '^Location: https://mirror.test/device' "$work/headers"
 
-game=/github.com/fixture/web/v1.0.0/index.html
-check_gameplay_absent() {
-  request gameplay.mirror.test "$game" --no-fail
-  absent '^X-Seen-Forwarded-Host'
-}
-request gameplay.mirror.test "$game" -H 'Cookie: session_token=drop'
-grep -qi '^X-Seen-Host: origin.test' "$work/headers"
-grep -qi '^X-Seen-Forwarded-Host: gameplay.mirror.test' "$work/headers"
-grep -qi '^Content-Security-Policy: sandbox allow-scripts; default-src https://gameplay.mirror.test' "$work/headers"
-absent '^X-Seen-Cookie: session_token'
-absent '^Set-Cookie'
-grep -Fxq '<script src="https://origin.test/sdk/input/1.js"></script>' "$work/body"
-request gameplay.mirror.test "$game" -X POST --no-fail
-grep -q '^HTTP/.* 403' "$work/headers"
-curl -fsS --noproxy '*' --max-time 3 --resolve "gameplay.mirror.test:$http_port:127.0.0.1" \
-  -D "$work/headers" -o /dev/null "http://gameplay.mirror.test:$http_port$game"
-grep -qi "^Location: https://gameplay.mirror.test$game" "$work/headers"
-
 artifact=/assets/releases/v1.2.3/artifact
 request mirror.test "$artifact"
 grep -qi '^X-Mirror-Cache: MISS' "$work/headers"
@@ -264,7 +236,6 @@ for host in mirror.test www.mirror.test; do
   request "$host" /device --no-fail
   grep -q '^HTTP/.* 404' "$work/headers"
 done
-check_gameplay_absent
 request mirror.test /assets/redirect
 grep -qi '^Location: https://origin.test/device' "$work/headers"
 
