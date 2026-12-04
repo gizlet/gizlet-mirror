@@ -2,6 +2,7 @@
 #
 #   @MIRROR@          -> @ORIGIN@          (optional site, share pages, sign-in)
 #   www.@MIRROR@      -> 301 to @MIRROR@   (when the site is enabled)
+#   gameplay.@MIRROR@ -> @ORIGIN@'s gameplay host (when the site is enabled)
 #
 # Rendered by render.sh. Goes in the http context (conf.d).
 
@@ -57,7 +58,7 @@ map "$upstream_status:$upstream_http_cache_control" $gizlet_skip_store {
 server {
     listen @HTTP_PORT@;
     listen [::]:@HTTP_PORT@;
-    server_name @MIRROR@ www.@MIRROR@;
+    server_name @HTTP_SERVER_NAMES@;
 
     location /.well-known/acme-challenge/ {
         root @ACME_ROOT@;
@@ -180,6 +181,49 @@ server {
         proxy_pass @ASSET_UPSTREAM@;
     }
 }
+
+@GAMEPLAY_BEGIN@
+# The web games the site's player frames (/play/...): @ORIGIN@ serves their files as its gameplay host
+# when X-Forwarded-Host names gameplay.@MIRROR@ and @MIRROR@ is one of its SITE_DOMAINS, with a CSP
+# sandbox that names this host. Passed through unchanged; no cookies either way, since the games
+# are third-party code and the sign-in cookies are for @MIRROR@ and its subdomains.
+server {
+    listen @HTTPS_PORT@ ssl;
+    listen [::]:@HTTPS_PORT@ ssl;
+    http2 on;
+    server_name gameplay.@MIRROR@;
+
+    ssl_certificate     @SSL_CERT@;
+    ssl_certificate_key @SSL_KEY@;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host @ORIGIN@;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header Cookie "";
+    proxy_hide_header Set-Cookie;
+
+    proxy_ssl_server_name on;
+    proxy_ssl_name @ORIGIN@;
+    proxy_ssl_verify on;
+    proxy_ssl_verify_depth 3;
+    proxy_ssl_trusted_certificate @CA_BUNDLE@;
+    proxy_ssl_protocols TLSv1.2 TLSv1.3;
+    proxy_ssl_session_reuse on;
+
+    # Game packages run to hundreds of megabytes: stream them.
+    proxy_buffering off;
+    proxy_read_timeout 300s;
+
+    location / {
+        limit_except GET OPTIONS { deny all; }
+        proxy_pass https://gizlet_mirror_site;
+    }
+}
+@GAMEPLAY_END@
 
 map "@SERVE_SITE@:$uri" $gizlet_serve_site {
     default 1;
