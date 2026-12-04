@@ -89,6 +89,27 @@ http {
             add_header Cache-Control 'public, max-age=3600, immutable';
             add_header X-Checksum-Sha256 $checksum;
         }
+
+        location = /assets/github.com/fixture/app/v1.0.0/app.gzl {
+            default_type application/octet-stream;
+            add_header Cache-Control 'public, max-age=0, must-revalidate';
+            add_header X-Seen-Authorization "\$http_authorization";
+            add_header X-Seen-Device "\$http_x_gizlet_device";
+            add_header X-Seen-Cookie "\$http_cookie";
+            return 200 'package-bytes';
+        }
+
+        location = /assets/macos/latest.json {
+            default_type application/json;
+            add_header Cache-Control 'no-cache';
+            return 200 '{"version":"1.0.0"}';
+        }
+
+        location = /assets/windows/update.json {
+            default_type application/json;
+            add_header Cache-Control 'no-cache';
+            return 200 '{"version":"1.0.0"}';
+        }
     }
 }
 EOF
@@ -166,6 +187,19 @@ request mirror.test "$artifact"
 grep -qi '^X-Mirror-Cache: HIT' "$work/headers"
 cmp "$work/artifact" "$work/body"
 
+pkg=/assets/github.com/fixture/app/v1.0.0/app.gzl
+request mirror.test "$pkg" -H 'Authorization: Bearer device-session' -H 'X-Gizlet-Device: 0123456789abcdef' -H 'Cookie: session_token=drop'
+grep -qi '^X-Mirror-Cache: BYPASS' "$work/headers"
+grep -qi '^X-Seen-Authorization: Bearer device-session' "$work/headers"
+grep -qi '^X-Seen-Device: 0123456789abcdef' "$work/headers"
+! grep -qi '^X-Seen-Cookie: session_token' "$work/headers"
+
+for manifest in /assets/macos/latest.json /assets/windows/update.json; do
+  request mirror.test "$manifest"
+  grep -qi '^X-Mirror-Cache: BYPASS' "$work/headers"
+  grep -qi '^Cache-Control: no-cache' "$work/headers"
+done
+
 kill "${pids[2]}"
 wait "${pids[2]}"
 unset 'pids[2]'
@@ -206,6 +240,14 @@ grep -q '^HTTP/.* 206' "$work/headers"
 grep -qi '^Content-Range: bytes 5-9/37' "$work/headers"
 grep -qi "^X-Checksum-Sha256: $checksum" "$work/headers"
 printf '56789' | cmp - "$work/body"
+request mirror.test "$pkg" -H 'Authorization: Bearer device-session' -H 'X-Gizlet-Device: 0123456789abcdef' -H 'Cookie: session_token=drop'
+grep -qi '^X-Seen-Authorization: Bearer device-session' "$work/headers"
+grep -qi '^X-Seen-Device: 0123456789abcdef' "$work/headers"
+! grep -qi '^X-Seen-Cookie: session_token' "$work/headers"
+for manifest in /assets/macos/latest.json /assets/windows/update.json; do
+  request mirror.test "$manifest"
+  grep -qi '^Cache-Control: no-cache' "$work/headers"
+done
 kill "${pids[1]}"
 wait "${pids[1]}" || true
 unset 'pids[1]'

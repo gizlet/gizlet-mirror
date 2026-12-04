@@ -72,7 +72,7 @@ func canCache(request *http.Request) bool {
 	if request.Method != http.MethodGet || request.Header.Get("X-Gizlet-Skip-Cache") != "0" {
 		return false
 	}
-	for _, header := range []string{"Range", "If-Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since"} {
+	for _, header := range []string{"Authorization", "Cookie", "Range", "If-Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since"} {
 		if request.Header.Get(header) != "" {
 			return false
 		}
