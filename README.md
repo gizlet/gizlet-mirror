@@ -1,6 +1,6 @@
 # Gizlet Mirror
 
-Run Gizlet under your own domain with an nginx reverse proxy and optional download caching. GitHub Actions publishes Linux `amd64` and `arm64` images to `ghcr.io/gizlet/gizlet-mirror`.
+Run a Gizlet mirror with an nginx reverse proxy and optional download caching. Gizlet OS devices and desktop Launchers only use a mirror once its domain is listed in `sites.gizlet.io` (for local development or testing, `GIZLET_MIRROR` overrides the site for a single run). GitHub Actions publishes Linux `amd64` and `arm64` images to `ghcr.io/gizlet/gizlet-mirror`.
 
 ## Deploy
 
@@ -42,7 +42,7 @@ Gizlet AI responses stream through the mirror with the model's text and audio in
 
 ## Downloads
 
-The mirror forwards `/assets/...` to the same path on `ORIGIN_DOMAIN`. With the default origin, Gizlet's download service reads files from Cloudflare R2 and handles GitHub fallbacks. With `CACHE_ENABLED=false`, the mirror streams responses from that service and forwards byte-range requests for resume, checksum headers, and the origin's `Cache-Control` headers.
+The mirror forwards `/assets/...` to the same path on `ORIGIN_DOMAIN`, including `Authorization` and `X-Gizlet-Device` headers for authenticated package downloads while stripping cookies. With the default origin, Gizlet's download service reads files from Cloudflare R2 and handles GitHub fallbacks. With `CACHE_ENABLED=false`, the mirror streams responses from that service and forwards byte-range requests for resume, checksum headers, and the origin's `Cache-Control` headers.
 
 The OS release lookup at `https://<mirror>/api/v1/os/releases/latest` uses the same path on `ORIGIN_DOMAIN`. The mirror rewrites the returned manifest and signature URLs to `MIRROR_DOMAIN`. A first-party mirror can also use a subdomain of the origin, such as `hk.gizlet.io`. Use a trusted host, since browsers can send origin-domain cookies to subdomains.
 

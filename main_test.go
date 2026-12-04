@@ -24,6 +24,9 @@ func TestDownloadCache(t *testing.T) {
 		if request.Header.Get("X-Gizlet-Skip-Cache") != "" {
 			t.Error("internal cache header forwarded to origin")
 		}
+		if auth := request.Header.Get("Authorization"); auth != "" {
+			writer.Header().Set("X-Seen-Authorization", auth)
+		}
 		writer.Header().Set("Cache-Control", "public, max-age=3600, immutable")
 		writer.Header().Set("Vary", "Accept-Encoding")
 		writer.Header().Set("X-Checksum-Sha256", "fixture-checksum")
@@ -110,6 +113,15 @@ func TestDownloadCache(t *testing.T) {
 	}
 	if got := request(path, "1", ""); got.Code != http.StatusOK || originCalls.Load() != 2 {
 		t.Fatal("bypassed request did not reach origin")
+	}
+	authInput := httptest.NewRequest(http.MethodGet, path, nil)
+	authInput.Header.Set("X-Gizlet-Skip-Cache", "0")
+	authInput.Header.Set("Authorization", "Bearer device-session")
+	authResult := httptest.NewRecorder()
+	cache.ServeHTTP(authResult, authInput)
+	if authResult.Code != http.StatusOK || originCalls.Load() != 3 ||
+		authResult.Header().Get("X-Seen-Authorization") != "Bearer device-session" {
+		t.Fatal("authenticated request did not bypass cache with Authorization intact")
 	}
 	if got := request(path, "0", "bytes=0-2"); got.Code != http.StatusPartialContent || got.Body.String() != "pay" {
 		t.Fatal("Range request did not reach origin")
