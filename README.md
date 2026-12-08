@@ -38,7 +38,7 @@ With caching enabled, mount a persistent directory or Docker named volume at `/c
 
 For an API and download mirror, add `-e SERVE_SITE=false` to `docker run`. Requests to `/api/v1/...` and `/assets/...` still work on the mirror domain. Other website paths return `404`. Website links and redirects point to `ORIGIN_DOMAIN`.
 
-Gizlet AI responses stream through the mirror with the model's text and audio intact. The transcription endpoint accepts multipart requests up to 26 MiB, enough for a 25 MiB recording and its form fields.
+Gizlet AI responses stream through the mirror with the model's text and audio intact. The transcription endpoint accepts multipart requests up to 26 MiB, enough for a 25 MiB recording and its form fields. Hosted gizlet uploads (`PUT /api/v1/gizlets/gizlet.io/<owner>/<slug>/blobs/<sha256>/<part>`) accept parts up to 65 MiB, enough for gizlet.io's 64 MiB parts, and stream them to the origin, so developers can publish through the mirror. Other requests are limited to 1 MiB.
 
 ## Downloads
 
@@ -72,9 +72,9 @@ The proxy rewrites Gizlet URLs, redirects, cookie domains, and account CORS head
 
 ## Development
 
-Run `bash tests/native-nginx.sh` with nginx 1.27.3 or newer, dnsmasq, curl, and OpenSSL on your path. The script starts local DNS and HTTPS fixtures on high ports and checks both site modes, URL rewriting, disk cache hits, and uncached Range downloads. It uses an isolated nginx prefix and runs as the current user.
+Run `bash tests/native-nginx.sh` with nginx 1.27.3 or newer, dnsmasq, curl, and OpenSSL on your path. The script starts local DNS and HTTPS fixtures on high ports and checks both site modes, URL rewriting, hosted gizlet uploads, disk cache hits, and uncached Range downloads. It uses an isolated nginx prefix and runs as the current user.
 
-Run `go test -race ./...`, `docker build -t gizlet-mirror:test .`, and `bash tests/disk.sh` to test the S3 helper and the container. `./smoke.sh` checks the live Gizlet origin with Hurl and includes one sign-in attempt with an invalid password.
+Run `go test -race ./...`, `docker build -t gizlet-mirror:test .`, and `bash tests/disk.sh` to test the S3 helper and the container. `./smoke.sh` checks the live Gizlet origin with Hurl and includes one sign-in attempt with an invalid password and one 2 MiB upload that the origin refuses.
 
 ## Releases
 
