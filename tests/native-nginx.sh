@@ -80,6 +80,19 @@ http {
             return 200 '{"text":"https://origin.test/device"}';
         }
 
+        # Stores each uploaded blob part, so the test can compare it with what it sent.
+        location ~ ^/api/v1/gizlets/gizlet\.io/[^/]+/[^/]+/blobs/ {
+            client_max_body_size 65m;
+            root $work/uploads;
+            dav_methods PUT;
+            create_full_put_path on;
+        }
+
+        location = /api/v1/gizlets/gizlet.io/fixture/app/builds/9/submit {
+            default_type application/json;
+            return 202 '{"repo":"gizlet.io/fixture/app","tag":"v0.1.0-dev.9","status":"checking","status_url":"https://origin.test/api/v1/gizlets/gizlet.io/fixture/app/releases/v0.1.0-dev.9","share_url":"https://origin.test/fixture/app"}';
+        }
+
         location = /assets/redirect {
             return 302 https://origin.test/device;
         }
@@ -166,6 +179,29 @@ check_ai() {
   grep -Fxq '{"text":"https://origin.test/device"}' "$work/body"
 }
 dd if=/dev/zero of="$work/recording.wav" bs=1048576 count=2 2>/dev/null
+# Hosted gizlet uploads: a whole 64 MiB part streams through to the origin, a larger one and
+# a large body on any other API path stop at the mirror, and the other hosted endpoints'
+# URLs are rewritten while the gizlet.io/... key is not.
+hosted=/api/v1/gizlets/gizlet.io/fixture/app
+blob="$hosted/blobs/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+mkdir -p "$work/uploads"
+dd if=/dev/urandom of="$work/part" bs=1048576 count=64 2>/dev/null
+head -c $((65 * 1048576 + 1)) /dev/zero > "$work/oversized-part"
+check_hosted() {
+  request mirror.test "$blob/1" -X PUT -H 'Content-Type: application/octet-stream' --data-binary "@$work/part"
+  grep -q '^HTTP/.* 201' "$work/headers"
+  cmp "$work/part" "$work/uploads$blob/1"
+  rm "$work/uploads$blob/1"
+  request mirror.test "$blob/2" -X PUT -H 'Content-Type: application/octet-stream' --data-binary "@$work/oversized-part" --no-fail
+  grep -q '^HTTP/.* 413' "$work/headers"
+  [[ ! -e "$work/uploads$blob/2" ]]
+  request mirror.test "$hosted/builds" -H 'Content-Type: application/json' --data-binary "@$work/recording.wav" --no-fail
+  grep -q '^HTTP/.* 413' "$work/headers"
+  request mirror.test "$hosted/builds/9/submit" -X POST
+  grep -Fq '"repo":"gizlet.io/fixture/app"' "$work/body"
+  grep -Fq '"status_url":"https://mirror.test/api/v1/gizlets/gizlet.io/fixture/app/releases/v0.1.0-dev.9"' "$work/body"
+  grep -Fq "\"share_url\":\"https://$1/fixture/app\"" "$work/body"
+}
 start_mirror
 for attempt in $(seq 1 15); do
   if request mirror.test / 2>/dev/null; then break; fi
@@ -173,6 +209,7 @@ for attempt in $(seq 1 15); do
 done
 grep -Fq 'https://mirror.test/api/v1' "$work/body"
 check_ai
+check_hosted mirror.test
 request www.mirror.test /device
 grep -qi '^Location: https://mirror.test/device' "$work/headers"
 curl -fsS --noproxy '*' --max-time 3 --resolve "mirror.test:$http_port:127.0.0.1" \
@@ -232,6 +269,7 @@ done
 grep -Fq 'https://origin.test/device' "$work/body"
 grep -Fq 'https://mirror.test/assets/releases/v1.2.3/artifact' "$work/body"
 check_ai
+check_hosted origin.test
 for host in mirror.test www.mirror.test; do
   request "$host" /device --no-fail
   grep -q '^HTTP/.* 404' "$work/headers"

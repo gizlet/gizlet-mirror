@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the mirror image with a self-signed certificate in front of the real
 # gizlet.io and checks it with tests/mirror/*.hurl. Read-only on
-# gizlet.io except one failed sign-in. Needs Docker, Hurl and openssl.
+# gizlet.io except one failed sign-in and one refused 2 MiB upload. Needs
+# Docker, Hurl and openssl.
 #
 #   ./smoke.sh                     # as gizlet.xyz
 #   ./smoke.sh gizlet.example
@@ -23,6 +24,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$mirror" \
   -addext "subjectAltName=DNS:$mirror,DNS:www.$mirror" \
   -keyout "$work/privkey.pem" -out "$work/fullchain.pem" 2>/dev/null
 mkdir -p "$work/acme"
+# A hosted gizlet blob part, larger than the mirror's default body limit.
+head -c 2097152 /dev/zero > "$work/part.bin"
 
 docker run -d --name "$name" \
   -e MIRROR_DOMAIN="$mirror" -e ORIGIN_DOMAIN="$origin" \
@@ -46,7 +49,7 @@ for h in "$mirror" "www.$mirror"; do
 done
 
 status=0
-hurl --test --insecure "${connect[@]}" \
+hurl --test --insecure "${connect[@]}" --file-root "$work" \
   --variable "mirror=$mirror" --variable "origin=$origin" \
   "$here"/tests/mirror/*.hurl || status=$?
 if [[ $status -ne 0 ]]; then docker logs "$name" 2>&1 | tail -n 40; fi
