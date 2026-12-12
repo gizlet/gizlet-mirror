@@ -138,13 +138,16 @@ server {
         proxy_pass https://gizlet_mirror_site;
     }
 
-    # Hosted gizlet uploads: PUT .../blobs/{sha256}/{part}, parts of up to 64 MiB, streamed
-    # to the origin. Their answers hold no URLs; the other hosted endpoints' JSON (status_url,
-    # share_url) goes through location / and its rewriting.
-    location ~ ^/api/v1/gizlets/gizlet\.io/[^/]+/[^/]+/blobs/ {
+    # Hosted & GitHub manual build blob uploads (new 16 MiB parts, keeps 65m ceiling for transition).
+    # Their answers hold no URLs; the other build endpoints' JSON (status_url, share_url) goes
+    # through location / and its rewriting.
+    location ~ ^/api/v1/gizlets/(?:gizlet\.io|github\.com)/[^/]+/[^/]+/(?:builds/[0-9]+/)?blobs/ {
         client_max_body_size 65m;
+        client_body_timeout 300s;
         proxy_request_buffering off;
         proxy_buffering off;
+        proxy_send_timeout 300s;
+        proxy_read_timeout 300s;
         proxy_pass https://gizlet_mirror_site;
     }
 

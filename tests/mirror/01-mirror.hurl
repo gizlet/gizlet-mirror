@@ -70,9 +70,16 @@ HTTP 404
 POST https://{{mirror}}/assets/github.com/gizlet/os/v1/x.gzl
 HTTP 403
 
-# Hosted gizlet blob parts get past the 1 MiB body limit (gizlet.io itself refuses this one);
-# other API requests keep it.
+# Hosted and GitHub manual build blob parts get past the 1 MiB body limit (gizlet.io itself
+# refuses these); other API requests keep it.
 PUT https://{{mirror}}/api/v1/gizlets/gizlet.io/gizlet/no-such-gizlet/blobs/0000000000000000000000000000000000000000000000000000000000000000/1
+Content-Type: application/octet-stream
+file,part.bin;
+HTTP *
+[Asserts]
+status != 413
+
+PUT https://{{mirror}}/api/v1/gizlets/github.com/gizlet/no-such-gizlet/builds/1/blobs/0000000000000000000000000000000000000000000000000000000000000000/1
 Content-Type: application/octet-stream
 file,part.bin;
 HTTP *
