@@ -38,7 +38,7 @@ With caching enabled, mount a persistent directory or Docker named volume at `/c
 
 For an API and download mirror, add `-e SERVE_SITE=false` to `docker run`. Requests to `/api/v1/...` and `/assets/...` still work on the mirror domain. Other website paths return `404`. Website links and redirects point to `ORIGIN_DOMAIN`.
 
-Gizlet AI responses stream through the mirror with the model's text and audio intact. The transcription endpoint accepts multipart requests up to 26 MiB, enough for a 25 MiB recording and its form fields. Hosted gizlet uploads (`PUT /api/v1/gizlets/gizlet.io/<owner>/<slug>/blobs/<sha256>/<part>`) accept parts up to 65 MiB, enough for gizlet.io's 64 MiB parts, and stream them to the origin, so developers can publish through the mirror. Other requests are limited to 1 MiB.
+Gizlet AI responses stream through the mirror with the model's text and audio intact. The transcription endpoint accepts multipart requests up to 26 MiB, enough for a 25 MiB recording and its form fields. Hosted and GitHub manual build uploads (`PUT /api/v1/gizlets/{gizlet.io,github.com}/<owner>/<repo>/(builds/<n>/)?blobs/<sha256>/<part>`) accept parts up to 65 MiB (supporting both the new 16 MiB part size and the legacy 64 MiB ceiling during transition) with 300s upload/proxy timeouts, and stream them to the origin, so developers can publish through the mirror. Other requests are limited to 1 MiB.
 
 ## Downloads
 

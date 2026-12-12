@@ -81,7 +81,7 @@ http {
         }
 
         # Stores each uploaded blob part, so the test can compare it with what it sent.
-        location ~ ^/api/v1/gizlets/gizlet\.io/[^/]+/[^/]+/blobs/ {
+        location ~ ^/api/v1/gizlets/(?:gizlet\.io|github\.com)/[^/]+/[^/]+/(?:builds/[0-9]+/)?blobs/ {
             client_max_body_size 65m;
             root $work/uploads;
             dav_methods PUT;
@@ -91,6 +91,11 @@ http {
         location = /api/v1/gizlets/gizlet.io/fixture/app/builds/9/submit {
             default_type application/json;
             return 202 '{"repo":"gizlet.io/fixture/app","tag":"v0.1.0-dev.9","status":"checking","status_url":"https://origin.test/api/v1/gizlets/gizlet.io/fixture/app/releases/v0.1.0-dev.9","share_url":"https://origin.test/fixture/app"}';
+        }
+
+        location = /api/v1/gizlets/github.com/fixture/app/builds/53/submit {
+            default_type application/json;
+            return 202 '{"repo":"github.com/fixture/app","tag":"v0.2.4-dev.53","status":"checking","status_url":"https://origin.test/api/v1/gizlets/github.com/fixture/app/releases/v0.2.4-dev.53","share_url":"https://origin.test/github.com/fixture/app"}';
         }
 
         location = /assets/redirect {
@@ -179,28 +184,56 @@ check_ai() {
   grep -Fxq '{"text":"https://origin.test/device"}' "$work/body"
 }
 dd if=/dev/zero of="$work/recording.wav" bs=1048576 count=2 2>/dev/null
-# Hosted gizlet uploads: a whole 64 MiB part streams through to the origin, a larger one and
-# a large body on any other API path stop at the mirror, and the other hosted endpoints'
-# URLs are rewritten while the gizlet.io/... key is not.
+# Hosted and GitHub manual build uploads: 16 MiB and 64 MiB parts stream through to the origin on
+# both legacy .../blobs/ and build-scoped .../builds/{n}/blobs/ paths, oversized parts and large
+# bodies on non-blob API paths stop at the mirror, and other endpoints rewrite URLs without altering
+# gizlet.io/... or github.com/... repo keys.
 hosted=/api/v1/gizlets/gizlet.io/fixture/app
-blob="$hosted/blobs/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+github_hosted=/api/v1/gizlets/github.com/fixture/app
+sha=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+blob="$hosted/blobs/$sha"
+hosted_build_blob="$hosted/builds/9/blobs/$sha"
+github_blob="$github_hosted/blobs/$sha"
+github_build_blob="$github_hosted/builds/53/blobs/$sha"
 mkdir -p "$work/uploads"
 dd if=/dev/urandom of="$work/part" bs=1048576 count=64 2>/dev/null
+dd if=/dev/urandom of="$work/part16" bs=1048576 count=16 2>/dev/null
 head -c $((65 * 1048576 + 1)) /dev/zero > "$work/oversized-part"
 check_hosted() {
   request mirror.test "$blob/1" -X PUT -H 'Content-Type: application/octet-stream' --data-binary "@$work/part"
   grep -q '^HTTP/.* 201' "$work/headers"
   cmp "$work/part" "$work/uploads$blob/1"
   rm "$work/uploads$blob/1"
+  request mirror.test "$hosted_build_blob/1" -X PUT -H 'Content-Type: application/octet-stream' --data-binary "@$work/part16"
+  grep -q '^HTTP/.* 201' "$work/headers"
+  cmp "$work/part16" "$work/uploads$hosted_build_blob/1"
+  rm "$work/uploads$hosted_build_blob/1"
+  request mirror.test "$github_blob/1" -X PUT -H 'Content-Type: application/octet-stream' --data-binary "@$work/part16"
+  grep -q '^HTTP/.* 201' "$work/headers"
+  cmp "$work/part16" "$work/uploads$github_blob/1"
+  rm "$work/uploads$github_blob/1"
+  request mirror.test "$github_build_blob/1" -X PUT -H 'Content-Type: application/octet-stream' --data-binary "@$work/part"
+  grep -q '^HTTP/.* 201' "$work/headers"
+  cmp "$work/part" "$work/uploads$github_build_blob/1"
+  rm "$work/uploads$github_build_blob/1"
   request mirror.test "$blob/2" -X PUT -H 'Content-Type: application/octet-stream' --data-binary "@$work/oversized-part" --no-fail
   grep -q '^HTTP/.* 413' "$work/headers"
   [[ ! -e "$work/uploads$blob/2" ]]
+  request mirror.test "$github_build_blob/2" -X PUT -H 'Content-Type: application/octet-stream' --data-binary "@$work/oversized-part" --no-fail
+  grep -q '^HTTP/.* 413' "$work/headers"
+  [[ ! -e "$work/uploads$github_build_blob/2" ]]
   request mirror.test "$hosted/builds" -H 'Content-Type: application/json' --data-binary "@$work/recording.wav" --no-fail
+  grep -q '^HTTP/.* 413' "$work/headers"
+  request mirror.test "$github_hosted/builds/53/packages" -X PUT -H 'Content-Type: application/json' --data-binary "@$work/recording.wav" --no-fail
   grep -q '^HTTP/.* 413' "$work/headers"
   request mirror.test "$hosted/builds/9/submit" -X POST
   grep -Fq '"repo":"gizlet.io/fixture/app"' "$work/body"
   grep -Fq '"status_url":"https://mirror.test/api/v1/gizlets/gizlet.io/fixture/app/releases/v0.1.0-dev.9"' "$work/body"
   grep -Fq "\"share_url\":\"https://$1/fixture/app\"" "$work/body"
+  request mirror.test "$github_hosted/builds/53/submit" -X POST
+  grep -Fq '"repo":"github.com/fixture/app"' "$work/body"
+  grep -Fq '"status_url":"https://mirror.test/api/v1/gizlets/github.com/fixture/app/releases/v0.2.4-dev.53"' "$work/body"
+  grep -Fq "\"share_url\":\"https://$1/github.com/fixture/app\"" "$work/body"
 }
 start_mirror
 for attempt in $(seq 1 15); do
