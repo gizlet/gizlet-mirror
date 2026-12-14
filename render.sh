@@ -4,6 +4,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 mirror="${1:-}"
 origin="${ORIGIN_DOMAIN:-gizlet.io}"
+cdn="${DOWNLOAD_CDN_DOMAIN:-}"
 
 domain='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
 if [[ ! "$mirror" =~ $domain ]]; then
@@ -20,6 +21,14 @@ case "$mirror" in
     exit 2
     ;;
 esac
+
+cdn_filter=""
+if [[ -z "$cdn" ]]; then
+  cdn_filter='/^@CDN_BEGIN@$/,/^@CDN_END@$/d'
+elif [[ ! "$cdn" =~ $domain || "$cdn" == "$mirror" || "$cdn" == "www.$mirror" ]]; then
+  echo 'DOWNLOAD_CDN_DOMAIN must be a hostname distinct from the mirror' >&2
+  exit 2
+fi
 
 site_domain="$mirror"
 site_server_names="www.$mirror"
@@ -75,12 +84,18 @@ done
 addresses='^[][A-Za-z0-9.: -]+$'
 [[ "$resolver" =~ $addresses ]] || { echo "RESOLVER is not a list of addresses: $resolver" >&2; exit 2; }
 for port in "$https_port" "$http_port" "$origin_https_port"; do
-  [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || { echo "invalid port: $port" >&2; exit 2; }
+  if [[ ! "$port" =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
+    echo "invalid port: $port" >&2
+    exit 2
+  fi
 done
 
 # Every value is checked above to hold no sed metacharacters but "." and "/" ("|" is the delimiter).
 re() { printf '%s' "$1" | sed 's/\./\\\\./g'; }
 sed \
+  -e "$cdn_filter" \
+  -e '/^@CDN_.*@$/d' \
+  -e "s|@DOWNLOAD_CDN@|$cdn|g" \
   -e "$cache_filter" \
   -e '/^@CACHE_.*@$/d' \
   -e "s|@MIRROR_RE@|$(re "$mirror")|g" \

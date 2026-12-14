@@ -23,6 +23,7 @@ With caching enabled, mount a persistent directory or Docker named volume at `/c
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `MIRROR_DOMAIN` | Required | Domain to serve, without a scheme |
+| `DOWNLOAD_CDN_DOMAIN` | Unset | Optional HTTPS hostname for compatible public downloads |
 | `ORIGIN_DOMAIN` | `gizlet.io` | Gizlet origin |
 | `SERVE_SITE` | `true` | Set to `false` to serve only the API and downloads |
 | `SSL_CERT`, `SSL_KEY` | `/etc/letsencrypt/live/<mirror>/fullchain.pem`, `privkey.pem` | Mirror certificate and key |
@@ -45,6 +46,10 @@ Gizlet AI responses stream through the mirror with the model's text and audio in
 The mirror forwards `/assets/...` to the same path on `ORIGIN_DOMAIN`, including `Authorization` and `X-Gizlet-Device` headers for authenticated package downloads while stripping cookies. With the default origin, Gizlet's download service reads files from Cloudflare R2 and handles GitHub fallbacks. With `CACHE_ENABLED=false`, the mirror streams responses from that service and forwards byte-range requests for resume, checksum headers, and the origin's `Cache-Control` headers.
 
 The OS release lookup at `https://<mirror>/api/v1/os/releases/latest` uses the same path on `ORIGIN_DOMAIN`. The mirror rewrites the returned manifest and signature URLs to `MIRROR_DOMAIN`. A first-party mirror can also use a subdomain of the origin, such as `hk.gizlet.io`. Use a trusted host, since browsers can send origin-domain cookies to subdomains.
+
+### Optional download redirects
+
+Set `DOWNLOAD_CDN_DOMAIN` to a hostname serving the same asset paths directly from the origin. Anonymous GET and HEAD requests for versioned desktop installers and SHA-256-pinned store packages receive a temporary 307 to the same path and query. For OS release files the client must also send `X-Gizlet-Download-Redirect: 1`. Clients must trust the target and verify their original signed release and digests. Requests with cookies, authorization or a device identifier continue through the mirror, as do unpinned packages, update pointers and all API calls. Leave the variable unset to proxy all downloads.
 
 ### Local cache
 

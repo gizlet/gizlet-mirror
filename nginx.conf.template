@@ -53,6 +53,24 @@ map "$upstream_status:$upstream_http_cache_control" $gizlet_skip_store {
 }
 @CACHE_END@
 
+@CDN_BEGIN@
+# Legacy OS updaters either refuse an off-site response or do not follow it.
+# Match the original URI so only public file names and a package digest travel.
+map $request_uri $gizlet_cdn_eligible {
+    default 0;
+    "~^/assets/releases/v[0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+$" $http_x_gizlet_download_redirect;
+    "~^/assets/(?:macos|windows)/releases/v[0-9]+\.[0-9]+\.[0-9]+/[A-Za-z0-9][A-Za-z0-9._-]*\.(?:exe|dmg|zip)$" 1;
+    "~^/assets/(?:gizlet\.io|github\.com)/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.+-]*/[A-Za-z0-9_-][A-Za-z0-9_.+-]*\.gzl\?sha256=[a-f0-9]{64}$" 1;
+}
+
+# Keep credentialed requests on the mirror for download attribution.
+map "$request_method:$gizlet_cdn_eligible:$http_authorization:$http_x_gizlet_device:$http_cookie" $gizlet_redirect_download {
+    default 0;
+    "GET:1:::" 1;
+    "HEAD:1:::" 1;
+}
+@CDN_END@
+
 # Plain HTTP: ACME challenges for the certificate, everything else to HTTPS.
 server {
     listen @HTTP_PORT@;
@@ -165,6 +183,12 @@ server {
 
     location ^~ /assets/ {
         limit_except GET HEAD { deny all; }
+@CDN_BEGIN@
+        if ($gizlet_redirect_download) {
+            add_header Cache-Control "private, no-store" always;
+            return 307 https://@DOWNLOAD_CDN@$request_uri;
+        }
+@CDN_END@
         gzip off;
         proxy_set_header Host @ORIGIN@;
         proxy_set_header Connection "";
