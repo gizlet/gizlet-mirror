@@ -8,7 +8,7 @@ http_port="${TEST_HTTP_PORT:-19080}"
 https_port="${TEST_HTTPS_PORT:-19443}"
 origin_port="${TEST_ORIGIN_PORT:-19444}"
 dns_port="${TEST_DNS_PORT:-19535}"
-work="$(mktemp -d /tmp/gizlet-nginx.XXXXXX)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/gizlet-nginx.XXXXXX")"
 pids=()
 
 cleanup() {
@@ -176,7 +176,7 @@ request() {
     "$@" "https://$host:$https_port$path"
 }
 
-unset SERVE_SITE CACHE_ENABLED S3_BUCKET
+unset SERVE_SITE CACHE_ENABLED S3_BUCKET DOWNLOAD_CDN_DOMAIN
 check_ai() {
   request mirror.test /api/v1/chat/completions -H 'Content-Type: application/json' --data '{"stream":false}'
   grep -Fxq '{"content":"https://origin.test/device"}' "$work/body"
@@ -236,7 +236,7 @@ check_hosted() {
   grep -Fq "\"share_url\":\"https://$1/github.com/fixture/app\"" "$work/body"
 }
 start_mirror
-for attempt in $(seq 1 15); do
+for _ in {1..15}; do
   if request mirror.test / 2>/dev/null; then break; fi
   sleep 1
 done
@@ -259,7 +259,7 @@ request mirror.test /assets/redirect
 grep -qi '^Location: https://mirror.test/device' "$work/headers"
 
 artifact=/assets/releases/v1.2.3/artifact
-request mirror.test "$artifact"
+request mirror.test "$artifact" -H 'X-Gizlet-Download-Redirect: 1'
 grep -qi '^X-Mirror-Cache: MISS' "$work/headers"
 request mirror.test "$artifact"
 grep -qi '^X-Mirror-Cache: HIT' "$work/headers"
@@ -282,7 +282,7 @@ kill "${pids[2]}"
 wait "${pids[2]}"
 unset 'pids[2]'
 start_mirror hk.origin.test
-for attempt in $(seq 1 15); do
+for _ in {1..15}; do
   if request hk.origin.test /api/v1/os/releases/latest 2>/dev/null; then break; fi
   sleep 1
 done
@@ -295,7 +295,7 @@ kill "${pids[2]}"
 wait "${pids[2]}"
 unset 'pids[2]'
 SERVE_SITE=false CACHE_ENABLED=false S3_BUCKET=unused start_mirror
-for attempt in $(seq 1 15); do
+for _ in {1..15}; do
   if request mirror.test /api/v1 2>/dev/null; then break; fi
   sleep 1
 done
@@ -326,6 +326,46 @@ absent '^X-Seen-Cookie: session_token'
 for manifest in /assets/macos/latest.json /assets/windows/update.json; do
   request mirror.test "$manifest"
   grep -qi '^Cache-Control: no-cache' "$work/headers"
+done
+kill "${pids[2]}"
+wait "${pids[2]}"
+unset 'pids[2]'
+DOWNLOAD_CDN_DOMAIN=downloads.test CACHE_ENABLED=false start_mirror
+for _ in {1..15}; do
+  if request mirror.test /api/v1 2>/dev/null; then break; fi
+  sleep 1
+done
+redirected() {
+  local path=$1
+  shift
+  request mirror.test "$path" "$@"
+  grep -q '^HTTP/.* 307' "$work/headers"
+  tr -d '\r' < "$work/headers" | grep -Fxqi "Location: https://downloads.test$path"
+  grep -qi '^Cache-Control: private, no-store' "$work/headers"
+}
+request mirror.test "$artifact"
+cmp "$work/artifact" "$work/body"
+redirected "$artifact" -H 'X-Gizlet-Download-Redirect: 1' -H 'Range: bytes=5-9'
+redirected /assets/releases/v1.2.3-dev.4/launcher/bin -H 'X-Gizlet-Download-Redirect: 1'
+redirected /assets/windows/releases/v1.2.3/GizletSetup-1.2.3-x64.exe -I
+redirected /assets/macos/releases/v1.2.3/Gizlet.dmg
+redirected "$pkg?sha256=$sha"
+redirected "/assets/gizlet.io/fixture/app/v0.1.0/demo.gzl?sha256=$sha"
+for header in 'Authorization: Bearer device-session' 'X-Gizlet-Device: fixture' 'Cookie: session_token=drop'; do
+  request mirror.test "$pkg?sha256=$sha" -H "$header"
+  grep -q '^HTTP/.* 200' "$work/headers"
+done
+request mirror.test "$pkg?sha256=$sha&other=1"
+grep -q '^HTTP/.* 200' "$work/headers"
+request mirror.test "$artifact" -H 'X-Gizlet-Download-Redirect: 1' -X POST --no-fail
+grep -q '^HTTP/.* 403' "$work/headers"
+request mirror.test /api/v1/os/releases/latest -H 'X-Gizlet-Download-Redirect: 1'
+grep -Fq 'https://mirror.test/assets/' "$work/body"
+for bad in mirror.test www.mirror.test 'https://downloads.test' 'downloads.test/path'; do
+  if DOWNLOAD_CDN_DOMAIN="$bad" "$here/render.sh" mirror.test > /dev/null 2>"$work/invalid.log"; then
+    echo 'accepted invalid download CDN' >&2
+    exit 1
+  fi
 done
 kill "${pids[1]}"
 wait "${pids[1]}" || true
