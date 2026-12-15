@@ -114,7 +114,15 @@ http {
             add_header X-Seen-Authorization "\$http_authorization";
             add_header X-Seen-Device "\$http_x_gizlet_device";
             add_header X-Seen-Cookie "\$http_cookie";
+            add_header X-Seen-Redirect "\$http_x_gizlet_download_redirect";
             return 200 'package-bytes';
+        }
+
+        location = /assets/macos/releases/v1.2.3/Gizlet.dmg {
+            default_type application/octet-stream;
+            add_header Cache-Control 'public, max-age=31536000, immutable';
+            add_header X-Seen-Redirect "\$http_x_gizlet_download_redirect";
+            return 200 'dmg-bytes';
         }
 
         location = /assets/macos/latest.json {
@@ -351,10 +359,22 @@ redirected /assets/windows/releases/v1.2.3/GizletSetup-1.2.3-x64.exe -I
 redirected /assets/macos/releases/v1.2.3/Gizlet.dmg
 redirected "$pkg?sha256=$sha"
 redirected "/assets/gizlet.io/fixture/app/v0.1.0/demo.gzl?sha256=$sha"
-for header in 'Authorization: Bearer device-session' 'X-Gizlet-Device: fixture' 'Cookie: session_token=drop'; do
+for header in 'Authorization: Bearer device-session' 'X-Gizlet-Device: fixture' 'Cookie: session_token=drop' 'X-Gizlet-Download-Redirect: 0'; do
   request mirror.test "$pkg?sha256=$sha" -H "$header"
   grep -q '^HTTP/.* 200' "$work/headers"
+  absent '^X-Seen-Redirect: .'
 done
+request mirror.test /assets/macos/releases/v1.2.3/Gizlet.dmg -H 'X-Gizlet-Download-Redirect: 0'
+grep -q '^HTTP/.* 200' "$work/headers"
+absent '^X-Seen-Redirect: .'
+request mirror.test /assets/macos/releases/v1.2.3/Gizlet.dmg -I -H 'X-Gizlet-Download-Redirect: 0'
+grep -q '^HTTP/.* 200' "$work/headers"
+request mirror.test "$artifact" -H 'X-Gizlet-Download-Redirect: 0'
+grep -q '^HTTP/.* 200' "$work/headers"
+cmp "$work/artifact" "$work/body"
+request mirror.test "$artifact" -H 'X-Gizlet-Download-Redirect: 0' -H 'Range: bytes=5-9'
+grep -q '^HTTP/.* 206' "$work/headers"
+printf '56789' | cmp - "$work/body"
 request mirror.test "$pkg?sha256=$sha&other=1"
 grep -q '^HTTP/.* 200' "$work/headers"
 request mirror.test "$artifact" -H 'X-Gizlet-Download-Redirect: 1' -X POST --no-fail
