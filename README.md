@@ -49,7 +49,7 @@ The OS release lookup at `https://<mirror>/api/v1/os/releases/latest` uses the s
 
 ### Optional download redirects
 
-Set `DOWNLOAD_CDN_DOMAIN` to a hostname serving the same asset paths directly from the origin. Anonymous GET and HEAD requests for versioned desktop installers and SHA-256-pinned store packages receive a temporary 307 to the same path and query. For OS release files the client must also send `X-Gizlet-Download-Redirect: 1`. Clients must trust the target and verify their original signed release and digests. Requests with cookies, authorization or a device identifier continue through the mirror, as do unpinned packages, update pointers and all API calls. Leave the variable unset to proxy all downloads.
+Set `DOWNLOAD_CDN_DOMAIN` to a hostname serving the same asset paths. Anonymous GET and HEAD requests for versioned desktop installers and SHA-256-pinned store packages receive a temporary 307 to the same path and query. For OS release files the client must also send `X-Gizlet-Download-Redirect: 1`. Clients must trust the target and verify their original signed release and digests. Requests with cookies, authorization, a device identifier, or `X-Gizlet-Download-Redirect: 0` (for download CDNs pulling through this mirror as their origin) continue through the mirror with `X-Gizlet-Download-Redirect` stripped upstream, as do unpinned packages, update pointers and all API calls. Leave the variable unset to proxy all downloads.
 
 ### Local cache
 

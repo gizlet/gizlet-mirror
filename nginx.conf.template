@@ -63,11 +63,14 @@ map $request_uri $gizlet_cdn_eligible {
     "~^/assets/(?:gizlet\.io|github\.com)/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.+-]*/[A-Za-z0-9_-][A-Za-z0-9_.+-]*\.gzl\?sha256=[a-f0-9]{64}$" 1;
 }
 
-# Keep credentialed requests on the mirror for download attribution.
-map "$request_method:$gizlet_cdn_eligible:$http_authorization:$http_x_gizlet_device:$http_cookie" $gizlet_redirect_download {
+# Keep credentialed requests on the mirror for download attribution, and let
+# download CDNs using this mirror as their origin opt out of the redirect.
+map "$request_method:$gizlet_cdn_eligible:$http_x_gizlet_download_redirect:$http_authorization:$http_x_gizlet_device:$http_cookie" $gizlet_redirect_download {
     default 0;
-    "GET:1:::" 1;
-    "HEAD:1:::" 1;
+    "GET:1::::" 1;
+    "GET:1:1:::" 1;
+    "HEAD:1::::" 1;
+    "HEAD:1:1:::" 1;
 }
 @CDN_END@
 
@@ -194,6 +197,7 @@ server {
         proxy_set_header Connection "";
         proxy_set_header Accept-Encoding "";
         proxy_set_header Cookie "";
+        proxy_set_header X-Gizlet-Download-Redirect "";
         proxy_ssl_name @ORIGIN@;
         proxy_redirect "~^https://@ORIGIN_RE@(/assets/.*)$" "https://@MIRROR@$1";
         proxy_redirect "~^https://@ORIGIN_RE@(/.*)$" "https://@SITE_DOMAIN@$1";
