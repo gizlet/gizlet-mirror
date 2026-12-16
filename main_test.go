@@ -27,6 +27,12 @@ func TestDownloadCache(t *testing.T) {
 		if auth := request.Header.Get("Authorization"); auth != "" {
 			writer.Header().Set("X-Seen-Authorization", auth)
 		}
+		if clientIP := request.Header.Get("X-Gizlet-Client-IP"); clientIP != "" {
+			writer.Header().Set("X-Seen-Client-IP", clientIP)
+		}
+		if host := request.Header.Get("X-Forwarded-Host"); host != "" {
+			writer.Header().Set("X-Seen-Forwarded-Host", host)
+		}
 		writer.Header().Set("Cache-Control", "public, max-age=3600, immutable")
 		writer.Header().Set("Vary", "Accept-Encoding")
 		writer.Header().Set("X-Checksum-Sha256", "fixture-checksum")
@@ -117,11 +123,15 @@ func TestDownloadCache(t *testing.T) {
 	authInput := httptest.NewRequest(http.MethodGet, path, nil)
 	authInput.Header.Set("X-Gizlet-Skip-Cache", "0")
 	authInput.Header.Set("Authorization", "Bearer device-session")
+	authInput.Header.Set("X-Gizlet-Client-IP", "198.51.100.42")
+	authInput.Header.Set("X-Forwarded-Host", "gizlet.cc")
 	authResult := httptest.NewRecorder()
 	cache.ServeHTTP(authResult, authInput)
 	if authResult.Code != http.StatusOK || originCalls.Load() != 3 ||
-		authResult.Header().Get("X-Seen-Authorization") != "Bearer device-session" {
-		t.Fatal("authenticated request did not bypass cache with Authorization intact")
+		authResult.Header().Get("X-Seen-Authorization") != "Bearer device-session" ||
+		authResult.Header().Get("X-Seen-Client-IP") != "198.51.100.42" ||
+		authResult.Header().Get("X-Seen-Forwarded-Host") != "gizlet.cc" {
+		t.Fatal("authenticated request did not bypass cache with Authorization and client IP headers intact")
 	}
 	if got := request(path, "0", "bytes=0-2"); got.Code != http.StatusPartialContent || got.Body.String() != "pay" {
 		t.Fatal("Range request did not reach origin")
