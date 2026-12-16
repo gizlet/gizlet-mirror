@@ -34,6 +34,10 @@ pids+=("$!")
 
 printf '0123456789abcdefghijklmnopqrstuvwxyz\n' > "$work/artifact"
 checksum="$(openssl dgst -sha256 -r "$work/artifact" | cut -d ' ' -f1)"
+printf 'gzla-shared-asset-fixture-0123456789abcdef\n' > "$work/asset.gzla"
+asset_sha="$(openssl dgst -sha256 -r "$work/asset.gzla" | cut -d ' ' -f1)"
+asset_size="$(wc -c < "$work/asset.gzla" | tr -d ' ')"
+sha=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 cat > "$work/temp-paths.conf" <<EOF
 client_body_temp_path $work/client_temp;
 proxy_temp_path $work/proxy_temp;
@@ -101,6 +105,16 @@ http {
             return 202 '{"repo":"github.com/fixture/app","tag":"v0.2.4-dev.53","status":"checking","status_url":"https://origin.test/api/v1/gizlets/github.com/fixture/app/releases/v0.2.4-dev.53","share_url":"https://origin.test/github.com/fixture/app"}';
         }
 
+        location = /api/v1/gizlets/gizlet.io/fixture/app/install {
+            default_type application/json;
+            return 200 '{"repo":"gizlet.io/fixture/app","id":"io.gizlet.fixture","tag":"v0.1.0-dev.9","package":{"file":"io.gizlet.fixture-0.1.0-dev.9-aarch64-unknown-linux-gnu-lite.gzl","sha256":"$sha","url":"https://origin.test/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-0.1.0-dev.9-aarch64-unknown-linux-gnu-lite.gzl?sha256=$sha","assets":[{"name":"common","file":"io.gizlet.fixture-assets-common.gzla","mount":"assets","size":$asset_size,"sha256":"$asset_sha","url":"https://origin.test/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-assets-common.gzla?sha256=$asset_sha"}]}}';
+        }
+
+        location = /api/v1/updates {
+            default_type application/json;
+            return 200 '{"gizlets":[{"repo":"origin.test/fixture/app","status":"update","package":{"url":"https://origin.test/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-0.1.0-dev.9-aarch64-unknown-linux-gnu-lite.gzl?sha256=$sha","assets":[{"name":"common","file":"io.gizlet.fixture-assets-common.gzla","mount":"assets","size":$asset_size,"sha256":"$asset_sha","url":"https://origin.test/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-assets-common.gzla?sha256=$asset_sha"}]}},{"repo":"github.com/fixture/app","status":"update","package":{"url":"https://origin.test/assets/github.com/fixture/app/v1.0.0/app.gzl?sha256=$sha","assets":[{"name":"common","file":"io.gizlet.fixture-assets-common.gzla","mount":"assets","size":$asset_size,"sha256":"$asset_sha","url":"https://origin.test/assets/github.com/fixture/app/v1.0.0/io.gizlet.fixture-assets-common.gzla?sha256=$asset_sha"}]}}]}';
+        }
+
         location = /assets/redirect {
             return 302 https://origin.test/device;
         }
@@ -122,6 +136,31 @@ http {
             add_header X-Seen-Forwarded-Host "\$http_x_forwarded_host";
             add_header X-Seen-Forwarded-For "\$http_x_forwarded_for";
             return 200 'package-bytes';
+        }
+
+        location = /assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-assets-common.gzla {
+            alias $work/asset.gzla;
+            default_type application/vnd.gizlet.assets+zip;
+            add_header Cache-Control 'public, max-age=31536000, immutable';
+            add_header X-Checksum-Sha256 $asset_sha;
+            add_header X-Seen-Authorization "\$http_authorization";
+            add_header X-Seen-Device "\$http_x_gizlet_device";
+            add_header X-Seen-Cookie "\$http_cookie";
+            add_header X-Seen-Redirect "\$http_x_gizlet_download_redirect";
+            add_header X-Seen-Client-IP "\$http_x_gizlet_client_ip";
+            add_header X-Seen-Forwarded-Host "\$http_x_forwarded_host";
+            add_header X-Seen-Forwarded-For "\$http_x_forwarded_for";
+        }
+
+        location = /assets/github.com/fixture/app/v1.0.0/io.gizlet.fixture-assets-common.gzla {
+            alias $work/asset.gzla;
+            default_type application/vnd.gizlet.assets+zip;
+            add_header Cache-Control 'public, max-age=31536000, immutable';
+            add_header X-Checksum-Sha256 $asset_sha;
+            add_header X-Seen-Authorization "\$http_authorization";
+            add_header X-Seen-Device "\$http_x_gizlet_device";
+            add_header X-Seen-Cookie "\$http_cookie";
+            add_header X-Seen-Redirect "\$http_x_gizlet_download_redirect";
         }
 
         location = /assets/macos/releases/v1.2.3/Gizlet.dmg {
@@ -184,6 +223,13 @@ absent() {
   fi
 }
 
+body_absent() {
+  if grep -Fq "$1" "$work/body"; then
+    echo "unexpected body content ($1): $(cat "$work/body")" >&2
+    return 1
+  fi
+}
+
 request() {
   local host="$1" path="$2"
   shift 2
@@ -206,11 +252,12 @@ dd if=/dev/zero of="$work/recording.wav" bs=1048576 count=2 2>/dev/null
 # gizlet.io/... or github.com/... repo keys.
 hosted=/api/v1/gizlets/gizlet.io/fixture/app
 github_hosted=/api/v1/gizlets/github.com/fixture/app
-sha=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 blob="$hosted/blobs/$sha"
 hosted_build_blob="$hosted/builds/9/blobs/$sha"
+hosted_asset_blob="$hosted/builds/9/blobs/$asset_sha"
 github_blob="$github_hosted/blobs/$sha"
 github_build_blob="$github_hosted/builds/53/blobs/$sha"
+github_asset_blob="$github_hosted/builds/53/blobs/$asset_sha"
 mkdir -p "$work/uploads"
 dd if=/dev/urandom of="$work/part" bs=1048576 count=64 2>/dev/null
 dd if=/dev/urandom of="$work/part16" bs=1048576 count=16 2>/dev/null
@@ -224,6 +271,12 @@ check_hosted() {
   grep -q '^HTTP/.* 201' "$work/headers"
   cmp "$work/part16" "$work/uploads$hosted_build_blob/1"
   rm "$work/uploads$hosted_build_blob/1"
+  for part_path in "$hosted_asset_blob/1" "$hosted_asset_blob/2" "$github_asset_blob/1" "$github_asset_blob/2"; do
+    request mirror.test "$part_path" -X PUT -H 'Content-Type: application/octet-stream' --data-binary "@$work/part16"
+    grep -q '^HTTP/.* 201' "$work/headers"
+    cmp "$work/part16" "$work/uploads$part_path"
+    rm "$work/uploads$part_path"
+  done
   request mirror.test "$github_blob/1" -X PUT -H 'Content-Type: application/octet-stream' --data-binary "@$work/part16"
   grep -q '^HTTP/.* 201' "$work/headers"
   cmp "$work/part16" "$work/uploads$github_blob/1"
@@ -250,6 +303,17 @@ check_hosted() {
   grep -Fq '"repo":"github.com/fixture/app"' "$work/body"
   grep -Fq '"status_url":"https://mirror.test/api/v1/gizlets/github.com/fixture/app/releases/v0.2.4-dev.53"' "$work/body"
   grep -Fq "\"share_url\":\"https://$1/github.com/fixture/app\"" "$work/body"
+  request mirror.test "$hosted/install?target=aarch64-unknown-linux-gnu&tier=lite&split=1"
+  grep -Fq '"repo":"gizlet.io/fixture/app"' "$work/body"
+  grep -Fq "\"url\":\"https://mirror.test/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-0.1.0-dev.9-aarch64-unknown-linux-gnu-lite.gzl?sha256=$sha\"" "$work/body"
+  grep -Fq "\"url\":\"https://mirror.test/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-assets-common.gzla?sha256=$asset_sha\"" "$work/body"
+  body_absent 'https://origin.test/'
+  request mirror.test /api/v1/updates -H 'Content-Type: application/json' --data '{"target":"aarch64-unknown-linux-gnu","tier":"lite","split":true,"installed":[]}'
+  grep -Fq '"repo":"origin.test/fixture/app"' "$work/body"
+  grep -Fq '"repo":"github.com/fixture/app"' "$work/body"
+  grep -Fq "\"url\":\"https://mirror.test/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-assets-common.gzla?sha256=$asset_sha\"" "$work/body"
+  grep -Fq "\"url\":\"https://mirror.test/assets/github.com/fixture/app/v1.0.0/io.gizlet.fixture-assets-common.gzla?sha256=$asset_sha\"" "$work/body"
+  body_absent 'https://origin.test/'
 }
 start_mirror
 for _ in {1..15}; do
@@ -285,6 +349,8 @@ grep -qi '^X-Mirror-Cache: HIT' "$work/headers"
 cmp "$work/artifact" "$work/body"
 
 pkg=/assets/github.com/fixture/app/v1.0.0/app.gzl
+asset_pkg=/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-assets-common.gzla
+gh_asset_pkg=/assets/github.com/fixture/app/v1.0.0/io.gizlet.fixture-assets-common.gzla
 request mirror.test "$pkg" -H 'Authorization: Bearer device-session' -H 'X-Gizlet-Device: 0123456789abcdef' -H 'Cookie: session_token=drop' -H 'X-Gizlet-Client-IP: 203.0.113.99'
 grep -qi '^X-Mirror-Cache: BYPASS' "$work/headers"
 grep -qi '^X-Seen-Authorization: Bearer device-session' "$work/headers"
@@ -293,6 +359,35 @@ tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Client-IP: 127.0.0.1'
 tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Forwarded-Host: mirror.test'
 grep -qi '^X-Seen-Forwarded-For: .*127\.0\.0\.1' "$work/headers"
 absent '^X-Seen-Cookie: session_token'
+
+# Shared .gzla asset packs bypass mirror cache (non-OS-release) and support Range resume with checksums.
+for _ in 1 2; do
+  request mirror.test "$asset_pkg?sha256=$asset_sha"
+  grep -q '^HTTP/.* 200' "$work/headers"
+  grep -qi '^X-Mirror-Cache: BYPASS' "$work/headers"
+  grep -qi '^Content-Type: application/vnd.gizlet.assets+zip' "$work/headers"
+  grep -qi "^X-Checksum-Sha256: $asset_sha" "$work/headers"
+  cmp "$work/asset.gzla" "$work/body"
+done
+request mirror.test "$asset_pkg?sha256=$asset_sha" -H 'Range: bytes=5-10'
+grep -q '^HTTP/.* 206' "$work/headers"
+grep -qi "^Content-Range: bytes 5-10/$asset_size" "$work/headers"
+grep -qi "^X-Checksum-Sha256: $asset_sha" "$work/headers"
+grep -qi '^X-Mirror-Cache: BYPASS' "$work/headers"
+printf 'shared' | cmp - "$work/body"
+request mirror.test "$asset_pkg?sha256=$asset_sha" -H 'Range: bytes=0-3' \
+  -H 'Authorization: Bearer device-session' -H 'X-Gizlet-Device: 0123456789abcdef' \
+  -H 'Cookie: session_token=drop' -H 'X-Gizlet-Client-IP: 203.0.113.99'
+grep -q '^HTTP/.* 206' "$work/headers"
+grep -qi "^Content-Range: bytes 0-3/$asset_size" "$work/headers"
+grep -qi "^X-Checksum-Sha256: $asset_sha" "$work/headers"
+grep -qi '^X-Mirror-Cache: BYPASS' "$work/headers"
+grep -qi '^X-Seen-Authorization: Bearer device-session' "$work/headers"
+grep -qi '^X-Seen-Device: 0123456789abcdef' "$work/headers"
+tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Client-IP: 127.0.0.1'
+tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Forwarded-Host: mirror.test'
+absent '^X-Seen-Cookie: session_token'
+printf 'gzla' | cmp - "$work/body"
 
 for manifest in /assets/macos/latest.json /assets/windows/update.json; do
   request mirror.test "$manifest" -H 'X-Gizlet-Client-IP: 203.0.113.99'
@@ -317,6 +412,15 @@ grep -Fq '"signature_url":"https://hk.origin.test/assets/releases/v1.2.3/manifes
 request hk.origin.test "$artifact" -H 'Range: bytes=5-9'
 grep -q '^HTTP/.* 206' "$work/headers"
 printf '56789' | cmp - "$work/body"
+request hk.origin.test "$hosted/install?target=aarch64-unknown-linux-gnu&tier=lite&split=1"
+grep -Fq '"repo":"gizlet.io/fixture/app"' "$work/body"
+grep -Fq "\"url\":\"https://hk.origin.test/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-assets-common.gzla?sha256=$asset_sha\"" "$work/body"
+body_absent 'https://origin.test/'
+request hk.origin.test "$asset_pkg?sha256=$asset_sha" -H 'Range: bytes=5-10'
+grep -q '^HTTP/.* 206' "$work/headers"
+grep -qi "^Content-Range: bytes 5-10/$asset_size" "$work/headers"
+grep -qi "^X-Checksum-Sha256: $asset_sha" "$work/headers"
+printf 'shared' | cmp - "$work/body"
 kill "${pids[2]}"
 wait "${pids[2]}"
 unset 'pids[2]'
@@ -349,6 +453,17 @@ request mirror.test "$pkg" -H 'Authorization: Bearer device-session' -H 'X-Gizle
 grep -qi '^X-Seen-Authorization: Bearer device-session' "$work/headers"
 grep -qi '^X-Seen-Device: 0123456789abcdef' "$work/headers"
 absent '^X-Seen-Cookie: session_token'
+request mirror.test "$asset_pkg?sha256=$asset_sha"
+grep -q '^HTTP/.* 200' "$work/headers"
+grep -qi '^Cache-Control: public, max-age=31536000, immutable' "$work/headers"
+grep -qi '^Content-Type: application/vnd.gizlet.assets+zip' "$work/headers"
+grep -qi "^X-Checksum-Sha256: $asset_sha" "$work/headers"
+cmp "$work/asset.gzla" "$work/body"
+request mirror.test "$asset_pkg?sha256=$asset_sha" -H 'Range: bytes=5-10'
+grep -q '^HTTP/.* 206' "$work/headers"
+grep -qi "^Content-Range: bytes 5-10/$asset_size" "$work/headers"
+grep -qi "^X-Checksum-Sha256: $asset_sha" "$work/headers"
+printf 'shared' | cmp - "$work/body"
 for manifest in /assets/macos/latest.json /assets/windows/update.json; do
   request mirror.test "$manifest"
   grep -qi '^Cache-Control: no-cache' "$work/headers"
@@ -377,10 +492,41 @@ redirected /assets/windows/releases/v1.2.3/GizletSetup-1.2.3-x64.exe -I
 redirected /assets/macos/releases/v1.2.3/Gizlet.dmg
 redirected "$pkg?sha256=$sha"
 redirected "/assets/gizlet.io/fixture/app/v0.1.0/demo.gzl?sha256=$sha"
+redirected "$asset_pkg?sha256=$asset_sha"
+redirected "$asset_pkg?sha256=$asset_sha" -I
+redirected "$asset_pkg?sha256=$asset_sha" -H 'Range: bytes=5-10'
+redirected "$gh_asset_pkg?sha256=$asset_sha"
+redirected "$gh_asset_pkg?sha256=$asset_sha" -H 'X-Gizlet-Download-Redirect: 1'
 for header in 'Authorization: Bearer device-session' 'X-Gizlet-Device: fixture' 'Cookie: session_token=drop' 'X-Gizlet-Download-Redirect: 0'; do
   request mirror.test "$pkg?sha256=$sha" -H "$header"
   grep -q '^HTTP/.* 200' "$work/headers"
   absent '^X-Seen-Redirect: .'
+  request mirror.test "$asset_pkg?sha256=$asset_sha" -H "$header"
+  grep -q '^HTTP/.* 200' "$work/headers"
+  absent '^X-Seen-Redirect: .'
+  cmp "$work/asset.gzla" "$work/body"
+done
+request mirror.test "$asset_pkg?sha256=$asset_sha" -H 'X-Gizlet-Download-Redirect: 0' -H 'Range: bytes=5-10'
+grep -q '^HTTP/.* 206' "$work/headers"
+grep -qi "^Content-Range: bytes 5-10/$asset_size" "$work/headers"
+grep -qi "^X-Checksum-Sha256: $asset_sha" "$work/headers"
+absent '^X-Seen-Redirect: .'
+printf 'shared' | cmp - "$work/body"
+upper_asset_sha="$(printf '%s' "$asset_sha" | tr 'a-f' 'A-F')"
+for non_cdn_asset in \
+  "$asset_pkg" \
+  "$asset_pkg?sha256=${asset_sha%?}" \
+  "$asset_pkg?sha256=${asset_sha}0" \
+  "$asset_pkg?sha256=$upper_asset_sha" \
+  "$asset_pkg?sha256=g${asset_sha#?}" \
+  "$asset_pkg?sha256=$asset_sha&other=1"; do
+  request mirror.test "$non_cdn_asset"
+  grep -q '^HTTP/.* 200' "$work/headers"
+  cmp "$work/asset.gzla" "$work/body"
+done
+for bad_ext in .gzlb .gzlaa; do
+  request mirror.test "/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-assets-common${bad_ext}?sha256=$asset_sha" --no-fail
+  grep -q '^HTTP/.* 404' "$work/headers"
 done
 request mirror.test /assets/macos/releases/v1.2.3/Gizlet.dmg -H 'X-Gizlet-Download-Redirect: 0'
 grep -q '^HTTP/.* 200' "$work/headers"
