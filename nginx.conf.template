@@ -60,7 +60,7 @@ map $request_uri $gizlet_cdn_eligible {
     default 0;
     "~^/assets/releases/v[0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+$" $http_x_gizlet_download_redirect;
     "~^/assets/(?:macos|windows)/releases/v[0-9]+\.[0-9]+\.[0-9]+/[A-Za-z0-9][A-Za-z0-9._-]*\.(?:exe|dmg|zip)$" 1;
-    "~^/assets/(?:gizlet\.io|github\.com)/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.+-]*/[A-Za-z0-9_-][A-Za-z0-9_.+-]*\.gzl\?sha256=[a-f0-9]{64}$" 1;
+    "~^/assets/(?:gizlet\.io|github\.com)/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.+-]*/[A-Za-z0-9_-][A-Za-z0-9_.+-]*\.gzla?\?sha256=[a-f0-9]{64}$" 1;
 }
 
 # Keep credentialed requests on the mirror for download attribution, and let
