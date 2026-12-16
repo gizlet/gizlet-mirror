@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
 nginx="${NGINX_BIN:-nginx}"
@@ -20,6 +20,7 @@ cleanup() {
   fi
   rm -rf "$work"
 }
+trap 'echo "tests/native-nginx.sh failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 trap cleanup EXIT
 
 "$nginx" -v
@@ -257,9 +258,18 @@ body_absent() {
   fi
 }
 
+empty_body() {
+  if [[ -s "$work/body" ]]; then
+    echo "unexpected non-empty body ($(wc -c < "$work/body" | tr -d ' ') bytes): $(cat "$work/body")" >&2
+    return 1
+  fi
+}
+
 request() {
   local host="$1" path="$2"
   shift 2
+  : > "$work/headers"
+  : > "$work/body"
   curl -fsS --noproxy '*' --max-time 3 --cacert "$work/cert.pem" \
     --resolve "$host:$https_port:127.0.0.1" -D "$work/headers" -o "$work/body" \
     "$@" "https://$host:$https_port$path"
@@ -360,7 +370,7 @@ check_schema5() {
   grep -q '^HTTP/.* 304' "$work/headers"
   tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: "asset-rules-v1-sha256"'
   tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: public, max-age=300'
-  [[ ! -s "$work/body" ]]
+  empty_body
 
   request "$host" /api/v1/asset-rules.json -H 'If-None-Match: "stale-etag"'
   grep -q '^HTTP/.* 200' "$work/headers"
@@ -379,13 +389,14 @@ check_schema5() {
   grep -q '^HTTP/.* 304' "$work/headers"
   tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: "asset-rules-v1-sha256"'
   tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: public, max-age=300'
-  [[ ! -s "$work/body" ]]
+  empty_body
 
+  # curl -I (--head) writes response headers to both -D and -o; identical files confirm no body bytes.
   request "$host" /api/v1/asset-rules.json -I
   grep -q '^HTTP/.* 200' "$work/headers"
   tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: "asset-rules-v1-sha256"'
   tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: public, max-age=300'
-  [[ ! -s "$work/body" ]]
+  cmp "$work/headers" "$work/body"
 
   request "$host" '/api/v1/gizlets/github.com/gizlet/pm-gta-sa/install?target=aarch64-unknown-linux-gnu&tier=lite&split=2'
   grep -q '^HTTP/.* 200' "$work/headers"
