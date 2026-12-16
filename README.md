@@ -73,7 +73,7 @@ The S3 layer stages at most one full response at a time on `/cache`. It stages r
 
 ## Domain and account behavior
 
-The proxy rewrites Gizlet URLs, redirects, cookie domains, and account CORS headers for the mirror. Store publishing requests use the canonical origin as the OIDC audience. GitHub sign-in and linking use the origin callback. Email and password sign-in and the device flow work on the mirror. To have account emails link to a mirror, the Gizlet maintainers add its domain to the origin's `SITE_DOMAINS` setting. The origin sees the mirror server's address for account rate limits, so sign-in limits are shared among its users.
+The proxy rewrites Gizlet URLs, redirects, cookie domains, and account CORS headers for the mirror, and forwards the client's direct socket address in `X-Gizlet-Client-IP` (alongside `X-Forwarded-For`, `X-Forwarded-Host`, and `X-Forwarded-Proto`) on all API, site, and `/assets/` requests. Store publishing requests use the canonical origin as the OIDC audience. GitHub sign-in and linking use the origin callback. Email and password sign-in and the device flow work on the mirror. To have account emails link to a mirror, the Gizlet maintainers add its domain to the origin's `SITE_DOMAINS` setting, and list trusted mirror server IPs in `TRUSTED_MIRROR_IPS` so the origin attributes analytics and account rate limits to the forwarded client address.
 
 ## Development
 

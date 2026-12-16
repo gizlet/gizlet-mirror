@@ -124,6 +124,7 @@ server {
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Host $host;
     proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Gizlet-Client-IP $remote_addr;
     # Uncompressed answers, so sub_filter can rewrite them; gzip below compresses them again.
     proxy_set_header Accept-Encoding "";
 
@@ -198,6 +199,10 @@ server {
         proxy_set_header Accept-Encoding "";
         proxy_set_header Cookie "";
         proxy_set_header X-Gizlet-Download-Redirect "";
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Gizlet-Client-IP $remote_addr;
         proxy_ssl_name @ORIGIN@;
         proxy_redirect "~^https://@ORIGIN_RE@(/assets/.*)$" "https://@MIRROR@$1";
         proxy_redirect "~^https://@ORIGIN_RE@(/.*)$" "https://@SITE_DOMAIN@$1";

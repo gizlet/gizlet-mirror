@@ -66,6 +66,9 @@ http {
 
         location = /api/v1/os/releases/latest {
             default_type application/json;
+            add_header X-Seen-Client-IP "\$http_x_gizlet_client_ip";
+            add_header X-Seen-Forwarded-Host "\$http_x_forwarded_host";
+            add_header X-Seen-Forwarded-For "\$http_x_forwarded_for";
             return 200 '{"tag":"v1.2.3","manifest_url":"https://origin.test/assets/releases/v1.2.3/manifest.json","signature_url":"https://origin.test/assets/releases/v1.2.3/manifest.json.sig"}';
         }
 
@@ -115,6 +118,9 @@ http {
             add_header X-Seen-Device "\$http_x_gizlet_device";
             add_header X-Seen-Cookie "\$http_cookie";
             add_header X-Seen-Redirect "\$http_x_gizlet_download_redirect";
+            add_header X-Seen-Client-IP "\$http_x_gizlet_client_ip";
+            add_header X-Seen-Forwarded-Host "\$http_x_forwarded_host";
+            add_header X-Seen-Forwarded-For "\$http_x_forwarded_for";
             return 200 'package-bytes';
         }
 
@@ -128,6 +134,8 @@ http {
         location = /assets/macos/latest.json {
             default_type application/json;
             add_header Cache-Control 'no-cache';
+            add_header X-Seen-Client-IP "\$http_x_gizlet_client_ip";
+            add_header X-Seen-Forwarded-Host "\$http_x_forwarded_host";
             return 200 '{"version":"1.0.0"}';
         }
 
@@ -260,9 +268,12 @@ grep -qi '^Location: https://mirror.test/api/v1' "$work/headers"
 request mirror.test /api/v1
 grep -Fq 'https://mirror.test/assets/releases/v1.2.3/artifact' "$work/body"
 grep -Fq 'https://mirror.test/device' "$work/body"
-request mirror.test /api/v1/os/releases/latest
+request mirror.test /api/v1/os/releases/latest -H 'X-Gizlet-Client-IP: 203.0.113.99' -H 'X-Forwarded-For: 203.0.113.88'
 grep -Fq '"manifest_url":"https://mirror.test/assets/releases/v1.2.3/manifest.json"' "$work/body"
 grep -Fq '"signature_url":"https://mirror.test/assets/releases/v1.2.3/manifest.json.sig"' "$work/body"
+tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Client-IP: 127.0.0.1'
+tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Forwarded-Host: mirror.test'
+grep -qi '^X-Seen-Forwarded-For: .*127\.0\.0\.1' "$work/headers"
 request mirror.test /assets/redirect
 grep -qi '^Location: https://mirror.test/device' "$work/headers"
 
@@ -274,16 +285,23 @@ grep -qi '^X-Mirror-Cache: HIT' "$work/headers"
 cmp "$work/artifact" "$work/body"
 
 pkg=/assets/github.com/fixture/app/v1.0.0/app.gzl
-request mirror.test "$pkg" -H 'Authorization: Bearer device-session' -H 'X-Gizlet-Device: 0123456789abcdef' -H 'Cookie: session_token=drop'
+request mirror.test "$pkg" -H 'Authorization: Bearer device-session' -H 'X-Gizlet-Device: 0123456789abcdef' -H 'Cookie: session_token=drop' -H 'X-Gizlet-Client-IP: 203.0.113.99'
 grep -qi '^X-Mirror-Cache: BYPASS' "$work/headers"
 grep -qi '^X-Seen-Authorization: Bearer device-session' "$work/headers"
 grep -qi '^X-Seen-Device: 0123456789abcdef' "$work/headers"
+tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Client-IP: 127.0.0.1'
+tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Forwarded-Host: mirror.test'
+grep -qi '^X-Seen-Forwarded-For: .*127\.0\.0\.1' "$work/headers"
 absent '^X-Seen-Cookie: session_token'
 
 for manifest in /assets/macos/latest.json /assets/windows/update.json; do
-  request mirror.test "$manifest"
+  request mirror.test "$manifest" -H 'X-Gizlet-Client-IP: 203.0.113.99'
   grep -qi '^X-Mirror-Cache: BYPASS' "$work/headers"
   grep -qi '^Cache-Control: no-cache' "$work/headers"
+  if [[ "$manifest" == /assets/macos/latest.json ]]; then
+    tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Client-IP: 127.0.0.1'
+    tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Forwarded-Host: mirror.test'
+  fi
 done
 
 kill "${pids[2]}"

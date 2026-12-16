@@ -55,7 +55,7 @@ func newDownloadCache(store objectStore, bucket, prefix string, origin *url.URL,
 			request.Out.URL.RawQuery = request.In.URL.RawQuery
 			request.Out.Header.Del("X-Gizlet-Skip-Cache")
 			request.Out.Header.Set("Accept-Encoding", "identity")
-			for _, header := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+			for _, header := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Gizlet-Client-IP"} {
 				request.Out.Header[header] = request.In.Header.Values(header)
 			}
 		},
