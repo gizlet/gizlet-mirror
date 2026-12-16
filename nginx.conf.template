@@ -173,6 +173,12 @@ server {
         proxy_pass https://gizlet_mirror_site;
     }
 
+    # Aggregated asset detection rules contain no URLs; skip sub_filter so ETag,
+    # If-None-Match / 304 revalidation, and Cache-Control pass through intact.
+    location = /api/v1/asset-rules.json {
+        proxy_pass https://gizlet_mirror_site;
+    }
+
     location / {
         if ($gizlet_serve_site = 0) { return 404; }
         sub_filter_types application/json text/javascript application/javascript text/css text/plain;

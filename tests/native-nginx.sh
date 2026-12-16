@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
 nginx="${NGINX_BIN:-nginx}"
@@ -20,6 +20,7 @@ cleanup() {
   fi
   rm -rf "$work"
 }
+trap 'echo "tests/native-nginx.sh failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 trap cleanup EXIT
 
 "$nginx" -v
@@ -110,9 +111,36 @@ http {
             return 200 '{"repo":"gizlet.io/fixture/app","id":"io.gizlet.fixture","tag":"v0.1.0-dev.9","package":{"file":"io.gizlet.fixture-0.1.0-dev.9-aarch64-unknown-linux-gnu-lite.gzl","sha256":"$sha","url":"https://origin.test/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-0.1.0-dev.9-aarch64-unknown-linux-gnu-lite.gzl?sha256=$sha","assets":[{"name":"common","file":"io.gizlet.fixture-assets-common.gzla","mount":"assets","size":$asset_size,"sha256":"$asset_sha","url":"https://origin.test/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-assets-common.gzla?sha256=$asset_sha"}]}}';
         }
 
+        location = /api/v1/gizlets/github.com/gizlet/pm-gta-sa/install {
+            default_type application/json;
+            add_header Cache-Control 'no-store' always;
+            add_header X-Seen-Query "\$args" always;
+            if (\$arg_split != "2") {
+                return 409 '{"error":{"code":"launcher_upgrade_required","message":"upgrade Gizlet Launcher for Schema 5"}}';
+            }
+            return 200 '{"repo":"github.com/gizlet/pm-gta-sa","id":"io.gizlet.pm-gta-sa","version":"0.1.0","tag":"v0.1.0","package":{"file":"io.gizlet.pm-gta-sa-0.1.0-aarch64-unknown-linux-gnu-lite.gzl","target":"aarch64-unknown-linux-gnu","tier":"lite","entry":"port.sh","size":14820352,"sha256":"$sha","url":"https://origin.test/assets/github.com/gizlet/pm-gta-sa/v0.1.0/io.gizlet.pm-gta-sa-0.1.0-aarch64-unknown-linux-gnu-lite.gzl?sha256=$sha","assets":[{"name":"gamedata","title":"GTA: San Andreas Data","titles":{"zh-CN":"圣安地列斯游戏数据"},"kind":"dir","mount":"","download":false,"required":true,"detect":[{"dirs":["gtasa","gtasa_zh","GTA San Andreas"],"files":["libGTASA.so","CINFO.BIN","assets/Fonts/GTALICENSE-REGULAR.TTF"]}]},{"name":"zh-patch","title":"Simplified Chinese UI Pack","titles":{"zh-CN":"简体中文界面扩展包"},"kind":"dir","mount":"patches/zh","download":true,"required":false,"file":"io.gizlet.pm-gta-sa-assets-zh-patch.gzla","size":$asset_size,"sha256":"$asset_sha","url":"https://origin.test/assets/github.com/gizlet/pm-gta-sa/v0.1.0/io.gizlet.pm-gta-sa-assets-zh-patch.gzla?sha256=$asset_sha"}]},"runtimes":["github.com/gizlet/runtime-pm"]}';
+        }
+
+        location = /api/v1/asset-rules.json {
+            default_type application/json;
+            add_header ETag '"asset-rules-v1-sha256"' always;
+            add_header Cache-Control 'public, max-age=300' always;
+            add_header Access-Control-Allow-Origin '*' always;
+            add_header X-Seen-Client-IP "\$http_x_gizlet_client_ip" always;
+            add_header X-Seen-Forwarded-Host "\$http_x_forwarded_host" always;
+            if (\$http_if_none_match = '"asset-rules-v1-sha256"') {
+                return 304;
+            }
+            if (\$http_if_none_match = 'W/"asset-rules-v1-sha256"') {
+                return 304;
+            }
+            return 200 '{"schema":1,"generated_at":"2026-12-17T00:00:00Z","entries":[{"repo":"github.com/gizlet/pm-gta-sa","id":"io.gizlet.pm-gta-sa","name":"Grand Theft Auto: San Andreas","names":{"zh-CN":"侠盗猎车手：圣安地列斯"},"asset":"gamedata","kind":"dir","mount":"","required":true,"download":false,"detect":[{"dirs":["gtasa","gtasa_zh","GTA San Andreas"],"files":["libGTASA.so","CINFO.BIN","assets/Fonts/GTALICENSE-REGULAR.TTF"]}]},{"repo":"gizlet.io/gizlet/castlevania-aria-of-sorrow","id":"io.gizlet.s.castlevania-aria-of-sorrow","name":"Castlevania: Aria of Sorrow","names":{"zh-CN":"恶魔城：晓月圆舞曲"},"asset":"rom","kind":"file","mount":"rom/castlevania-aria-of-sorrow.gba","required":true,"download":false,"detect":[{"extensions":[".gba"],"checks":[{"offset":160,"equals":"CASTLEVANIA2"},{"offset":172,"equals":["A2CE","A2CJ","A2CP"]}]}]}]}';
+        }
+
         location = /api/v1/updates {
             default_type application/json;
-            return 200 '{"gizlets":[{"repo":"origin.test/fixture/app","status":"update","package":{"url":"https://origin.test/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-0.1.0-dev.9-aarch64-unknown-linux-gnu-lite.gzl?sha256=$sha","assets":[{"name":"common","file":"io.gizlet.fixture-assets-common.gzla","mount":"assets","size":$asset_size,"sha256":"$asset_sha","url":"https://origin.test/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-assets-common.gzla?sha256=$asset_sha"}]}},{"repo":"github.com/fixture/app","status":"update","package":{"url":"https://origin.test/assets/github.com/fixture/app/v1.0.0/app.gzl?sha256=$sha","assets":[{"name":"common","file":"io.gizlet.fixture-assets-common.gzla","mount":"assets","size":$asset_size,"sha256":"$asset_sha","url":"https://origin.test/assets/github.com/fixture/app/v1.0.0/io.gizlet.fixture-assets-common.gzla?sha256=$asset_sha"}]}}]}';
+            add_header Cache-Control 'no-store' always;
+            return 200 '{"gizlets":[{"repo":"origin.test/fixture/app","status":"update","package":{"url":"https://origin.test/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-0.1.0-dev.9-aarch64-unknown-linux-gnu-lite.gzl?sha256=$sha","assets":[{"name":"common","file":"io.gizlet.fixture-assets-common.gzla","mount":"assets","size":$asset_size,"sha256":"$asset_sha","url":"https://origin.test/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-assets-common.gzla?sha256=$asset_sha"}]}},{"repo":"github.com/fixture/app","status":"update","package":{"url":"https://origin.test/assets/github.com/fixture/app/v1.0.0/app.gzl?sha256=$sha","assets":[{"name":"common","file":"io.gizlet.fixture-assets-common.gzla","mount":"assets","size":$asset_size,"sha256":"$asset_sha","url":"https://origin.test/assets/github.com/fixture/app/v1.0.0/io.gizlet.fixture-assets-common.gzla?sha256=$asset_sha"}]}},{"repo":"github.com/gizlet/pm-gta-sa","status":"update","device_icon_url":"https://origin.test/assets/github.com/gizlet/pm-gta-sa/v0.1.0/icon.png","package":{"url":"https://origin.test/assets/github.com/gizlet/pm-gta-sa/v0.1.0/io.gizlet.pm-gta-sa-0.1.0-aarch64-unknown-linux-gnu-lite.gzl?sha256=$sha","assets":[{"name":"gamedata","kind":"dir","mount":"","download":false,"required":true,"detect":[{"dirs":["gtasa_zh"],"files":["libGTASA.so"]}]},{"name":"zh-patch","kind":"dir","mount":"patches/zh","download":true,"required":false,"file":"io.gizlet.pm-gta-sa-assets-zh-patch.gzla","size":$asset_size,"sha256":"$asset_sha","url":"https://origin.test/assets/github.com/gizlet/pm-gta-sa/v0.1.0/io.gizlet.pm-gta-sa-assets-zh-patch.gzla?sha256=$asset_sha"}]}},{"repo":"gizlet.io/gizlet/castlevania-aria-of-sorrow","status":"update","device_icon_url":"https://origin.test/assets/gizlet.io/gizlet/castlevania-aria-of-sorrow/v0.1.0/icon.png","package":{"url":"https://origin.test/assets/gizlet.io/gizlet/castlevania-aria-of-sorrow/v0.1.0/rom-shell.gzl?sha256=$sha","assets":[{"name":"rom","kind":"file","mount":"rom/castlevania-aria-of-sorrow.gba","download":false,"required":true,"detect":[{"extensions":[".gba"]}]}]}}]}';
         }
 
         location = /assets/redirect {
@@ -230,9 +258,18 @@ body_absent() {
   fi
 }
 
+empty_body() {
+  if [[ -s "$work/body" ]]; then
+    echo "unexpected non-empty body ($(wc -c < "$work/body" | tr -d ' ') bytes): $(cat "$work/body")" >&2
+    return 1
+  fi
+}
+
 request() {
   local host="$1" path="$2"
   shift 2
+  : > "$work/headers"
+  : > "$work/body"
   curl -fsS --noproxy '*' --max-time 3 --cacert "$work/cert.pem" \
     --resolve "$host:$https_port:127.0.0.1" -D "$work/headers" -o "$work/body" \
     "$@" "https://$host:$https_port$path"
@@ -315,6 +352,76 @@ check_hosted() {
   grep -Fq "\"url\":\"https://mirror.test/assets/github.com/fixture/app/v1.0.0/io.gizlet.fixture-assets-common.gzla?sha256=$asset_sha\"" "$work/body"
   body_absent 'https://origin.test/'
 }
+check_schema5() {
+  local host="$1"
+  request "$host" /api/v1/asset-rules.json -H 'X-Gizlet-Client-IP: 203.0.113.99'
+  grep -q '^HTTP/.* 200' "$work/headers"
+  tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: "asset-rules-v1-sha256"'
+  tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: public, max-age=300'
+  tr -d '\r' < "$work/headers" | grep -Fxqi 'Access-Control-Allow-Origin: *'
+  tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Client-IP: 127.0.0.1'
+  tr -d '\r' < "$work/headers" | grep -Fxqi "X-Seen-Forwarded-Host: $host"
+  grep -Fq '"repo":"github.com/gizlet/pm-gta-sa"' "$work/body"
+  grep -Fq '"repo":"gizlet.io/gizlet/castlevania-aria-of-sorrow"' "$work/body"
+  grep -Fq '"extensions":[".gba"]' "$work/body"
+  cp "$work/body" "$work/asset-rules.expected.json"
+
+  request "$host" /api/v1/asset-rules.json -H 'If-None-Match: "asset-rules-v1-sha256"'
+  grep -q '^HTTP/.* 304' "$work/headers"
+  tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: "asset-rules-v1-sha256"'
+  tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: public, max-age=300'
+  empty_body
+
+  request "$host" /api/v1/asset-rules.json -H 'If-None-Match: "stale-etag"'
+  grep -q '^HTTP/.* 200' "$work/headers"
+  tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: "asset-rules-v1-sha256"'
+  cmp "$work/asset-rules.expected.json" "$work/body"
+
+  request "$host" /api/v1/asset-rules.json --compressed
+  grep -q '^HTTP/.* 200' "$work/headers"
+  grep -qi '^Content-Encoding: gzip' "$work/headers"
+  grep -qi '^Vary: Accept-Encoding' "$work/headers"
+  tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: W/"asset-rules-v1-sha256"'
+  tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: public, max-age=300'
+  cmp "$work/asset-rules.expected.json" "$work/body"
+
+  request "$host" /api/v1/asset-rules.json --compressed -H 'If-None-Match: W/"asset-rules-v1-sha256"'
+  grep -q '^HTTP/.* 304' "$work/headers"
+  tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: "asset-rules-v1-sha256"'
+  tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: public, max-age=300'
+  empty_body
+
+  # curl -I (--head) writes response headers to both -D and -o; identical files confirm no body bytes.
+  request "$host" /api/v1/asset-rules.json -I
+  grep -q '^HTTP/.* 200' "$work/headers"
+  tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: "asset-rules-v1-sha256"'
+  tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: public, max-age=300'
+  cmp "$work/headers" "$work/body"
+
+  request "$host" '/api/v1/gizlets/github.com/gizlet/pm-gta-sa/install?target=aarch64-unknown-linux-gnu&tier=lite&split=2'
+  grep -q '^HTTP/.* 200' "$work/headers"
+  tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: no-store'
+  tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Query: target=aarch64-unknown-linux-gnu&tier=lite&split=2'
+  grep -Fq '"repo":"github.com/gizlet/pm-gta-sa"' "$work/body"
+  grep -Fq "\"url\":\"https://$host/assets/github.com/gizlet/pm-gta-sa/v0.1.0/io.gizlet.pm-gta-sa-0.1.0-aarch64-unknown-linux-gnu-lite.gzl?sha256=$sha\"" "$work/body"
+  grep -Fq '"name":"gamedata","title":"GTA: San Andreas Data","titles":{"zh-CN":"圣安地列斯游戏数据"},"kind":"dir","mount":"","download":false,"required":true,"detect":' "$work/body"
+  grep -Fq "\"url\":\"https://$host/assets/github.com/gizlet/pm-gta-sa/v0.1.0/io.gizlet.pm-gta-sa-assets-zh-patch.gzla?sha256=$asset_sha\"" "$work/body"
+  body_absent 'https://origin.test/'
+
+  request "$host" '/api/v1/gizlets/github.com/gizlet/pm-gta-sa/install?target=aarch64-unknown-linux-gnu&tier=lite&split=1' --no-fail
+  grep -q '^HTTP/.* 409' "$work/headers"
+  grep -Fq '"code":"launcher_upgrade_required"' "$work/body"
+
+  request "$host" /api/v1/updates -H 'Content-Type: application/json' --data '{"target":"aarch64-unknown-linux-gnu","tier":"lite","split":2,"installed":[]}'
+  grep -q '^HTTP/.* 200' "$work/headers"
+  tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: no-store'
+  grep -Fq '"repo":"github.com/gizlet/pm-gta-sa"' "$work/body"
+  grep -Fq '"repo":"gizlet.io/gizlet/castlevania-aria-of-sorrow"' "$work/body"
+  grep -Fq "\"device_icon_url\":\"https://$host/assets/github.com/gizlet/pm-gta-sa/v0.1.0/icon.png\"" "$work/body"
+  grep -Fq "\"url\":\"https://$host/assets/github.com/gizlet/pm-gta-sa/v0.1.0/io.gizlet.pm-gta-sa-assets-zh-patch.gzla?sha256=$asset_sha\"" "$work/body"
+  grep -Fq '"name":"rom","kind":"file","mount":"rom/castlevania-aria-of-sorrow.gba","download":false,"required":true' "$work/body"
+  body_absent 'https://origin.test/'
+}
 start_mirror
 for _ in {1..15}; do
   if request mirror.test / 2>/dev/null; then break; fi
@@ -323,6 +430,7 @@ done
 grep -Fq 'https://mirror.test/api/v1' "$work/body"
 check_ai
 check_hosted mirror.test
+check_schema5 mirror.test
 request www.mirror.test /device
 grep -qi '^Location: https://mirror.test/device' "$work/headers"
 curl -fsS --noproxy '*' --max-time 3 --resolve "mirror.test:$http_port:127.0.0.1" \
@@ -416,6 +524,7 @@ request hk.origin.test "$hosted/install?target=aarch64-unknown-linux-gnu&tier=li
 grep -Fq '"repo":"gizlet.io/fixture/app"' "$work/body"
 grep -Fq "\"url\":\"https://hk.origin.test/assets/gizlet.io/fixture/app/v0.1.0-dev.9/io.gizlet.fixture-assets-common.gzla?sha256=$asset_sha\"" "$work/body"
 body_absent 'https://origin.test/'
+check_schema5 hk.origin.test
 request hk.origin.test "$asset_pkg?sha256=$asset_sha" -H 'Range: bytes=5-10'
 grep -q '^HTTP/.* 206' "$work/headers"
 grep -qi "^Content-Range: bytes 5-10/$asset_size" "$work/headers"
@@ -433,6 +542,7 @@ grep -Fq 'https://origin.test/device' "$work/body"
 grep -Fq 'https://mirror.test/assets/releases/v1.2.3/artifact' "$work/body"
 check_ai
 check_hosted origin.test
+check_schema5 mirror.test
 for host in mirror.test www.mirror.test; do
   request "$host" /device --no-fail
   grep -q '^HTTP/.* 404' "$work/headers"
@@ -497,6 +607,7 @@ redirected "$asset_pkg?sha256=$asset_sha" -I
 redirected "$asset_pkg?sha256=$asset_sha" -H 'Range: bytes=5-10'
 redirected "$gh_asset_pkg?sha256=$asset_sha"
 redirected "$gh_asset_pkg?sha256=$asset_sha" -H 'X-Gizlet-Download-Redirect: 1'
+redirected "/assets/github.com/gizlet/pm-gta-sa/v0.1.0/io.gizlet.pm-gta-sa-assets-zh-patch.gzla?sha256=$asset_sha"
 for header in 'Authorization: Bearer device-session' 'X-Gizlet-Device: fixture' 'Cookie: session_token=drop' 'X-Gizlet-Download-Redirect: 0'; do
   request mirror.test "$pkg?sha256=$sha" -H "$header"
   grep -q '^HTTP/.* 200' "$work/headers"
@@ -545,6 +656,9 @@ request mirror.test "$artifact" -H 'X-Gizlet-Download-Redirect: 1' -X POST --no-
 grep -q '^HTTP/.* 403' "$work/headers"
 request mirror.test /api/v1/os/releases/latest -H 'X-Gizlet-Download-Redirect: 1'
 grep -Fq 'https://mirror.test/assets/' "$work/body"
+request mirror.test /api/v1/asset-rules.json -H 'X-Gizlet-Download-Redirect: 1'
+grep -q '^HTTP/.* 200' "$work/headers"
+tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: "asset-rules-v1-sha256"'
 for bad in mirror.test www.mirror.test 'https://downloads.test' 'downloads.test/path'; do
   if DOWNLOAD_CDN_DOMAIN="$bad" "$here/render.sh" mirror.test > /dev/null 2>"$work/invalid.log"; then
     echo 'accepted invalid download CDN' >&2
