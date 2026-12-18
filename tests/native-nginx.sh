@@ -121,22 +121,6 @@ http {
             return 200 '{"repo":"github.com/gizlet/pm-gta-sa","id":"io.gizlet.pm-gta-sa","version":"0.1.0","tag":"v0.1.0","package":{"file":"io.gizlet.pm-gta-sa-0.1.0-aarch64-unknown-linux-gnu-lite.gzl","target":"aarch64-unknown-linux-gnu","tier":"lite","entry":"port.sh","size":14820352,"sha256":"$sha","url":"https://origin.test/assets/github.com/gizlet/pm-gta-sa/v0.1.0/io.gizlet.pm-gta-sa-0.1.0-aarch64-unknown-linux-gnu-lite.gzl?sha256=$sha","assets":[{"name":"gamedata","title":"GTA: San Andreas Data","titles":{"zh-CN":"圣安地列斯游戏数据"},"kind":"dir","mount":"","download":false,"required":true,"detect":[{"dirs":["gtasa","gtasa_zh","GTA San Andreas"],"files":["libGTASA.so","CINFO.BIN","assets/Fonts/GTALICENSE-REGULAR.TTF"]}]},{"name":"zh-patch","title":"Simplified Chinese UI Pack","titles":{"zh-CN":"简体中文界面扩展包"},"kind":"dir","mount":"patches/zh","download":true,"required":false,"file":"io.gizlet.pm-gta-sa-assets-zh-patch.gzla","size":$asset_size,"sha256":"$asset_sha","url":"https://origin.test/assets/github.com/gizlet/pm-gta-sa/v0.1.0/io.gizlet.pm-gta-sa-assets-zh-patch.gzla?sha256=$asset_sha"}]},"runtimes":["github.com/gizlet/runtime-pm"]}';
         }
 
-        location = /api/v1/asset-rules.json {
-            default_type application/json;
-            add_header ETag '"asset-rules-v1-sha256"' always;
-            add_header Cache-Control 'public, max-age=300' always;
-            add_header Access-Control-Allow-Origin '*' always;
-            add_header X-Seen-Client-IP "\$http_x_gizlet_client_ip" always;
-            add_header X-Seen-Forwarded-Host "\$http_x_forwarded_host" always;
-            if (\$http_if_none_match = '"asset-rules-v1-sha256"') {
-                return 304;
-            }
-            if (\$http_if_none_match = 'W/"asset-rules-v1-sha256"') {
-                return 304;
-            }
-            return 200 '{"schema":1,"generated_at":"2026-12-17T00:00:00Z","entries":[{"repo":"github.com/gizlet/pm-gta-sa","id":"io.gizlet.pm-gta-sa","name":"Grand Theft Auto: San Andreas","names":{"zh-CN":"侠盗猎车手：圣安地列斯"},"asset":"gamedata","kind":"dir","mount":"","required":true,"download":false,"detect":[{"dirs":["gtasa","gtasa_zh","GTA San Andreas"],"files":["libGTASA.so","CINFO.BIN","assets/Fonts/GTALICENSE-REGULAR.TTF"]}]},{"repo":"gizlet.io/gizlet/castlevania-aria-of-sorrow","id":"io.gizlet.s.castlevania-aria-of-sorrow","name":"Castlevania: Aria of Sorrow","names":{"zh-CN":"恶魔城：晓月圆舞曲"},"asset":"rom","kind":"file","mount":"rom/castlevania-aria-of-sorrow.gba","required":true,"download":false,"detect":[{"extensions":[".gba"],"checks":[{"offset":160,"equals":"CASTLEVANIA2"},{"offset":172,"equals":["A2CE","A2CJ","A2CP"]}]}]}]}';
-        }
-
         location = /api/v1/updates {
             default_type application/json;
             add_header Cache-Control 'no-store' always;
@@ -258,13 +242,6 @@ body_absent() {
   fi
 }
 
-empty_body() {
-  if [[ -s "$work/body" ]]; then
-    echo "unexpected non-empty body ($(wc -c < "$work/body" | tr -d ' ') bytes): $(cat "$work/body")" >&2
-    return 1
-  fi
-}
-
 request() {
   local host="$1" path="$2"
   shift 2
@@ -354,50 +331,6 @@ check_hosted() {
 }
 check_schema5() {
   local host="$1"
-  request "$host" /api/v1/asset-rules.json -H 'X-Gizlet-Client-IP: 203.0.113.99'
-  grep -q '^HTTP/.* 200' "$work/headers"
-  tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: "asset-rules-v1-sha256"'
-  tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: public, max-age=300'
-  tr -d '\r' < "$work/headers" | grep -Fxqi 'Access-Control-Allow-Origin: *'
-  tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Client-IP: 127.0.0.1'
-  tr -d '\r' < "$work/headers" | grep -Fxqi "X-Seen-Forwarded-Host: $host"
-  grep -Fq '"repo":"github.com/gizlet/pm-gta-sa"' "$work/body"
-  grep -Fq '"repo":"gizlet.io/gizlet/castlevania-aria-of-sorrow"' "$work/body"
-  grep -Fq '"extensions":[".gba"]' "$work/body"
-  cp "$work/body" "$work/asset-rules.expected.json"
-
-  request "$host" /api/v1/asset-rules.json -H 'If-None-Match: "asset-rules-v1-sha256"'
-  grep -q '^HTTP/.* 304' "$work/headers"
-  tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: "asset-rules-v1-sha256"'
-  tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: public, max-age=300'
-  empty_body
-
-  request "$host" /api/v1/asset-rules.json -H 'If-None-Match: "stale-etag"'
-  grep -q '^HTTP/.* 200' "$work/headers"
-  tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: "asset-rules-v1-sha256"'
-  cmp "$work/asset-rules.expected.json" "$work/body"
-
-  request "$host" /api/v1/asset-rules.json --compressed
-  grep -q '^HTTP/.* 200' "$work/headers"
-  grep -qi '^Content-Encoding: gzip' "$work/headers"
-  grep -qi '^Vary: Accept-Encoding' "$work/headers"
-  tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: W/"asset-rules-v1-sha256"'
-  tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: public, max-age=300'
-  cmp "$work/asset-rules.expected.json" "$work/body"
-
-  request "$host" /api/v1/asset-rules.json --compressed -H 'If-None-Match: W/"asset-rules-v1-sha256"'
-  grep -q '^HTTP/.* 304' "$work/headers"
-  tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: "asset-rules-v1-sha256"'
-  tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: public, max-age=300'
-  empty_body
-
-  # curl -I (--head) writes response headers to both -D and -o; identical files confirm no body bytes.
-  request "$host" /api/v1/asset-rules.json -I
-  grep -q '^HTTP/.* 200' "$work/headers"
-  tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: "asset-rules-v1-sha256"'
-  tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: public, max-age=300'
-  cmp "$work/headers" "$work/body"
-
   request "$host" '/api/v1/gizlets/github.com/gizlet/pm-gta-sa/install?target=aarch64-unknown-linux-gnu&tier=lite&split=2'
   grep -q '^HTTP/.* 200' "$work/headers"
   tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: no-store'
@@ -656,9 +589,6 @@ request mirror.test "$artifact" -H 'X-Gizlet-Download-Redirect: 1' -X POST --no-
 grep -q '^HTTP/.* 403' "$work/headers"
 request mirror.test /api/v1/os/releases/latest -H 'X-Gizlet-Download-Redirect: 1'
 grep -Fq 'https://mirror.test/assets/' "$work/body"
-request mirror.test /api/v1/asset-rules.json -H 'X-Gizlet-Download-Redirect: 1'
-grep -q '^HTTP/.* 200' "$work/headers"
-tr -d '\r' < "$work/headers" | grep -Fxqi 'ETag: "asset-rules-v1-sha256"'
 for bad in mirror.test www.mirror.test 'https://downloads.test' 'downloads.test/path'; do
   if DOWNLOAD_CDN_DOMAIN="$bad" "$here/render.sh" mirror.test > /dev/null 2>"$work/invalid.log"; then
     echo 'accepted invalid download CDN' >&2

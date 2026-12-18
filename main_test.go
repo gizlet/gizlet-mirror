@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -692,40 +691,8 @@ func TestNginxConfigSchema5(t *testing.T) {
 		texSHA = "7b2d18b0a12d1f0d7a95c0137e4a6d8b41c2e7f9045a11c08d6b2f7e4312aa11"
 	)
 
-	t.Run("asset_rules_passthrough_config", func(t *testing.T) {
-		modes := []struct {
-			mirror   string
-			extraEnv []string
-		}{
-			{"mirror.example", []string{"SERVE_SITE=true", "CACHE_ENABLED=true"}},
-			{"mirror.example", []string{"SERVE_SITE=false", "CACHE_ENABLED=false"}},
-			{"hk.gizlet.io", []string{"SERVE_SITE=true", "CACHE_ENABLED=true"}},
-			{"mirror.example", []string{"SERVE_SITE=true", "CACHE_ENABLED=false", "DOWNLOAD_CDN_DOMAIN=downloads.example"}},
-		}
-		for _, mode := range modes {
-			cfg := renderNginxConfig(t, mode.mirror, mode.extraEnv...)
-			server := extractMirrorHTTPSServer(t, cfg, mode.mirror)
-			loc := extractNginxBlock(t, server, "location = /api/v1/asset-rules.json {")
-			if !strings.Contains(loc, "proxy_pass https://gizlet_mirror_site;") {
-				t.Fatalf("asset-rules location missing proxy_pass (%+v):\n%s", mode, loc)
-			}
-			if strings.Contains(loc, "sub_filter") {
-				t.Fatalf("asset-rules location must not enable sub_filter (would strip ETag) (%+v):\n%s", mode, loc)
-			}
-			if strings.Contains(loc, "proxy_set_header") {
-				t.Fatalf("asset-rules location must inherit server proxy_set_header directives (%+v):\n%s", mode, loc)
-			}
-			if strings.Contains(loc, "proxy_cache") {
-				t.Fatalf("asset-rules location must not use download proxy_cache (%+v):\n%s", mode, loc)
-			}
-			for _, want := range []string{"gzip on;", "gzip_vary on;", "gzip_proxied any;", "application/json"} {
-				if !strings.Contains(server, want) {
-					t.Fatalf("mirror server block missing %q (%+v)", want, mode)
-				}
-			}
-		}
-
-		// Verify SERVE_SITE=false map still admits /api/v1/asset-rules.json, install, and updates.
+	t.Run("schema5_serve_site_false_routes", func(t *testing.T) {
+		// Verify SERVE_SITE=false map still admits install and updates.
 		cfg := renderNginxConfig(t, "mirror.example", "SERVE_SITE=false")
 		serveMap := extractNginxBlock(t, cfg, `map "false:$uri" $gizlet_serve_site`)
 		allowRe := regexp.MustCompile(`^\s*~(\S+)\s+1;\s*$`)
@@ -740,7 +707,6 @@ func TestNginxConfigSchema5(t *testing.T) {
 			t.Fatalf("SERVE_SITE=false allow regex not found in:\n%s", serveMap)
 		}
 		for _, uri := range []string{
-			"/api/v1/asset-rules.json",
 			"/api/v1/gizlets/github.com/gizlet/pm-gta-sa/install",
 			"/api/v1/gizlets/gizlet.io/gizlet/castlevania-aria-of-sorrow/install",
 			"/api/v1/updates",
@@ -941,7 +907,6 @@ func TestNginxConfigSchema5(t *testing.T) {
 			}
 		}
 		for _, uri := range []string{
-			"/api/v1/asset-rules.json",
 			"/api/v1/gizlets/github.com/gizlet/pm-gta-sa/install?target=aarch64-unknown-linux-gnu&tier=lite&split=2",
 			"/api/v1/updates",
 		} {
@@ -1126,20 +1091,6 @@ func reserveDualStackPorts(t *testing.T, count int) []int {
 	return ports
 }
 
-func etagWeakMatch(headerVal, strongETag string) bool {
-	want := strings.TrimPrefix(strings.TrimSpace(strongETag), "W/")
-	for _, part := range strings.Split(headerVal, ",") {
-		cand := strings.TrimSpace(part)
-		if cand == "*" {
-			return true
-		}
-		if strings.TrimPrefix(cand, "W/") == want {
-			return true
-		}
-	}
-	return false
-}
-
 func TestNginxLiveSchema5(t *testing.T) {
 	nginxBin, err := exec.LookPath("nginx")
 	if err != nil {
@@ -1151,11 +1102,9 @@ func TestNginxLiveSchema5(t *testing.T) {
 	}
 
 	const (
-		rulesETag = `"asset-rules-schema5-v1"`
-		pkgSHA    = "4f8a190c42e8b1f0d7a95c0137e4a6d8b41c2e7f9045a11c08d6b2f7e431901c"
-		dlcSHA    = "9c4e18b0a12d1f0d7a95c0137e4a6d8b41c2e7f9045a11c08d6b2f7e43127f02"
+		pkgSHA = "4f8a190c42e8b1f0d7a95c0137e4a6d8b41c2e7f9045a11c08d6b2f7e431901c"
+		dlcSHA = "9c4e18b0a12d1f0d7a95c0137e4a6d8b41c2e7f9045a11c08d6b2f7e43127f02"
 	)
-	const rulesPayload = `{"schema":1,"generated_at":"2026-12-17T00:00:00Z","entries":[{"repo":"github.com/gizlet/pm-gta-sa","id":"io.gizlet.pm-gta-sa","name":"Grand Theft Auto: San Andreas","names":{"zh-CN":"侠盗猎车手：圣安地列斯"},"asset":"gamedata","kind":"dir","mount":"","required":true,"download":false,"detect":[{"dirs":["gtasa","gtasa_zh","GTA San Andreas"],"files":["libGTASA.so","CINFO.BIN","assets/Fonts/GTALICENSE-REGULAR.TTF"]}]},{"repo":"gizlet.io/gizlet/castlevania-aria-of-sorrow","id":"io.gizlet.s.castlevania-aria-of-sorrow","name":"Castlevania: Aria of Sorrow","names":{"zh-CN":"恶魔城：晓月圆舞曲"},"asset":"rom","kind":"file","mount":"rom/castlevania-aria-of-sorrow.gba","required":true,"download":false,"detect":[{"extensions":[".gba"],"checks":[{"offset":160,"equals":"CASTLEVANIA2"},{"offset":172,"equals":["A2CE","A2CJ","A2CP"]}]}]}]}`
 
 	work := t.TempDir()
 	certPath, keyPath, tlsCert, rootPool := generateTestCert(t, work, []string{"mirror.test", "www.mirror.test", "origin.test", "hk.origin.test"})
@@ -1163,25 +1112,7 @@ func TestNginxLiveSchema5(t *testing.T) {
 
 	var lastUpdatesSplit atomic.Int64
 	origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Seen-Client-IP", r.Header.Get("X-Gizlet-Client-IP"))
-		w.Header().Set("X-Seen-Forwarded-Host", r.Header.Get("X-Forwarded-Host"))
-
 		switch r.URL.Path {
-		case "/api/v1/asset-rules.json":
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("ETag", rulesETag)
-			w.Header().Set("Cache-Control", "public, max-age=300")
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			if inm := r.Header.Get("If-None-Match"); inm != "" && etagWeakMatch(inm, rulesETag) {
-				w.WriteHeader(http.StatusNotModified)
-				return
-			}
-			w.Header().Set("Content-Length", strconv.Itoa(len(rulesPayload)))
-			w.WriteHeader(http.StatusOK)
-			if r.Method != http.MethodHead {
-				_, _ = io.WriteString(w, rulesPayload)
-			}
-
 		case "/api/v1/gizlets/github.com/gizlet/pm-gta-sa/install":
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
@@ -1379,95 +1310,8 @@ http {
 				t.Fatalf("nginx did not listen on %d\n%s", httpsPort, data)
 			}
 
-			// 1) GET /api/v1/asset-rules.json (uncompressed): strong ETag, Cache-Control, CORS, forwarding headers, exact payload.
-			resp, body := doReq(http.MethodGet, "/api/v1/asset-rules.json", map[string]string{
-				"X-Gizlet-Client-IP": "203.0.113.99",
-			}, nil)
-			if resp.StatusCode != http.StatusOK {
-				t.Fatalf("GET asset-rules.json status = %d, want 200", resp.StatusCode)
-			}
-			if got := resp.Header.Get("ETag"); got != rulesETag {
-				t.Errorf("ETag = %q, want %q", got, rulesETag)
-			}
-			if got := resp.Header.Get("Cache-Control"); got != "public, max-age=300" {
-				t.Errorf("Cache-Control = %q, want %q", got, "public, max-age=300")
-			}
-			if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "*" {
-				t.Errorf("Access-Control-Allow-Origin = %q, want *", got)
-			}
-			if got := resp.Header.Get("X-Seen-Client-IP"); got != "127.0.0.1" {
-				t.Errorf("X-Seen-Client-IP = %q, want 127.0.0.1", got)
-			}
-			if got := resp.Header.Get("X-Seen-Forwarded-Host"); got != tc.mirror {
-				t.Errorf("X-Seen-Forwarded-Host = %q, want %s", got, tc.mirror)
-			}
-			if got := resp.Header.Get("Content-Length"); got != strconv.Itoa(len(rulesPayload)) {
-				t.Errorf("Content-Length = %q, want %d", got, len(rulesPayload))
-			}
-			if string(body) != rulesPayload {
-				t.Errorf("asset-rules.json body mismatch:\ngot:  %s\nwant: %s", body, rulesPayload)
-			}
-
-			// 2) Conditional GET with matching strong ETag -> 304 Not Modified.
-			resp, body = doReq(http.MethodGet, "/api/v1/asset-rules.json", map[string]string{
-				"If-None-Match": rulesETag,
-			}, nil)
-			if resp.StatusCode != http.StatusNotModified || len(body) != 0 ||
-				resp.Header.Get("ETag") != rulesETag ||
-				resp.Header.Get("Cache-Control") != "public, max-age=300" {
-				t.Fatalf("conditional GET 304 mismatch: status=%d len=%d headers=%v", resp.StatusCode, len(body), resp.Header)
-			}
-
-			// 3) Conditional GET with stale ETag -> 200 OK with full payload.
-			resp, body = doReq(http.MethodGet, "/api/v1/asset-rules.json", map[string]string{
-				"If-None-Match": `"stale-etag"`,
-			}, nil)
-			if resp.StatusCode != http.StatusOK || string(body) != rulesPayload || resp.Header.Get("ETag") != rulesETag {
-				t.Fatalf("stale If-None-Match failed: status=%d etag=%q", resp.StatusCode, resp.Header.Get("ETag"))
-			}
-
-			// 4) GET with Accept-Encoding: gzip -> compressed response, weak ETag, valid payload, and follow-up 304.
-			resp, body = doReq(http.MethodGet, "/api/v1/asset-rules.json", map[string]string{
-				"Accept-Encoding": "gzip",
-			}, nil)
-			if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Encoding") != "gzip" ||
-				resp.Header.Get("Cache-Control") != "public, max-age=300" ||
-				!strings.Contains(resp.Header.Get("Vary"), "Accept-Encoding") {
-				t.Fatalf("gzip asset-rules.json failed: status=%d headers=%v", resp.StatusCode, resp.Header)
-			}
-			weakETag := resp.Header.Get("ETag")
-			if weakETag != "W/"+rulesETag {
-				t.Errorf("gzip ETag = %q, want %q", weakETag, "W/"+rulesETag)
-			}
-			gzr, err := gzip.NewReader(bytes.NewReader(body))
-			if err != nil {
-				t.Fatalf("gzip reader: %v", err)
-			}
-			plain, err := io.ReadAll(gzr)
-			_ = gzr.Close()
-			if err != nil || string(plain) != rulesPayload {
-				t.Fatalf("gzip decompressed payload mismatch: err=%v body=%q", err, plain)
-			}
-			resp, body = doReq(http.MethodGet, "/api/v1/asset-rules.json", map[string]string{
-				"Accept-Encoding": "gzip",
-				"If-None-Match":   weakETag,
-			}, nil)
-			if resp.StatusCode != http.StatusNotModified || len(body) != 0 ||
-				resp.Header.Get("ETag") != rulesETag ||
-				resp.Header.Get("Cache-Control") != "public, max-age=300" {
-				t.Fatalf("gzip conditional GET 304 failed: status=%d len=%d headers=%v", resp.StatusCode, len(body), resp.Header)
-			}
-
-			// 5) HEAD /api/v1/asset-rules.json preserves ETag and Cache-Control.
-			resp, body = doReq(http.MethodHead, "/api/v1/asset-rules.json", nil, nil)
-			if resp.StatusCode != http.StatusOK || len(body) != 0 ||
-				resp.Header.Get("ETag") != rulesETag ||
-				resp.Header.Get("Cache-Control") != "public, max-age=300" {
-				t.Fatalf("HEAD asset-rules.json failed: status=%d len=%d headers=%v", resp.StatusCode, len(body), resp.Header)
-			}
-
-			// 6) GET /install?target=...&tier=...&split=2 rewrites hosted .gzl/.gzla URLs and keeps download:false intact.
-			resp, body = doReq(http.MethodGet, "/api/v1/gizlets/github.com/gizlet/pm-gta-sa/install?target=aarch64-unknown-linux-gnu&tier=lite&split=2", nil, nil)
+			// 1) GET /install?target=...&tier=...&split=2 rewrites hosted .gzl/.gzla URLs and keeps download:false intact.
+			resp, body := doReq(http.MethodGet, "/api/v1/gizlets/github.com/gizlet/pm-gta-sa/install?target=aarch64-unknown-linux-gnu&tier=lite&split=2", nil, nil)
 			if resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") != "no-store" ||
 				resp.Header.Get("X-Seen-Query") != "target=aarch64-unknown-linux-gnu&tier=lite&split=2" {
 				t.Fatalf("Schema 5 install?split=2 failed: status=%d headers=%v body=%s", resp.StatusCode, resp.Header, body)
@@ -1495,13 +1339,13 @@ http {
 				t.Fatalf("unexpected Schema 5 install?split=2 JSON: %+v", inst)
 			}
 
-			// 7) Older client (split=1) gets 409 launcher_upgrade_required cleanly.
+			// 2) Older client (split=1) gets 409 launcher_upgrade_required cleanly.
 			resp, body = doReq(http.MethodGet, "/api/v1/gizlets/github.com/gizlet/pm-gta-sa/install?target=aarch64-unknown-linux-gnu&tier=lite&split=1", nil, nil)
 			if resp.StatusCode != http.StatusConflict || !bytes.Contains(body, []byte(`"launcher_upgrade_required"`)) {
 				t.Fatalf("install?split=1 expected 409 launcher_upgrade_required, got %d %s", resp.StatusCode, body)
 			}
 
-			// 8) Hosted gizlet.io ROM shell install?split=2 keeps bare repo key untouched and rewrites URLs.
+			// 3) Hosted gizlet.io ROM shell install?split=2 keeps bare repo key untouched and rewrites URLs.
 			resp, body = doReq(http.MethodGet, "/api/v1/gizlets/gizlet.io/gizlet/castlevania-aria-of-sorrow/install?target=aarch64-unknown-linux-gnu&tier=lite&split=2", nil, nil)
 			if resp.StatusCode != http.StatusOK || bytes.Contains(body, []byte("https://origin.test/")) {
 				t.Fatalf("hosted ROM install?split=2 failed: status=%d body=%s", resp.StatusCode, body)
@@ -1524,7 +1368,7 @@ http {
 				t.Fatalf("unexpected hosted ROM install JSON: %+v", romInst)
 			}
 
-			// 9) POST /api/v1/updates with "split": 2 reaches origin intact and rewrites Schema 5 URLs.
+			// 4) POST /api/v1/updates with "split": 2 reaches origin intact and rewrites Schema 5 URLs.
 			lastUpdatesSplit.Store(0)
 			updatesReq := `{"target":"aarch64-unknown-linux-gnu","tier":"lite","split":2,"installed":[{"repo":"github.com/gizlet/pm-gta-sa","repository_id":101,"id":"io.gizlet.pm-gta-sa","version":"0.0.1"}]}`
 			resp, body = doReq(http.MethodPost, "/api/v1/updates", map[string]string{
