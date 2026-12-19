@@ -5,6 +5,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 mirror="${1:-}"
 origin="${ORIGIN_DOMAIN:-gizlet.io}"
 cdn="${DOWNLOAD_CDN_DOMAIN:-}"
+origin_auth_token="${DOWNLOAD_ORIGIN_AUTH_TOKEN:-}"
+origin_auth_token_file="${DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE:-}"
+require_origin_auth="${DOWNLOAD_REQUIRE_ORIGIN_AUTH:-false}"
 
 domain='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
 if [[ ! "$mirror" =~ $domain ]]; then
@@ -28,6 +31,54 @@ if [[ -z "$cdn" ]]; then
 elif [[ ! "$cdn" =~ $domain || "$cdn" == "$mirror" || "$cdn" == "www.$mirror" ]]; then
   echo 'DOWNLOAD_CDN_DOMAIN must be a hostname distinct from the mirror' >&2
   exit 2
+fi
+
+if [[ -n "$origin_auth_token" && -n "$origin_auth_token_file" ]]; then
+  echo 'set at most one of DOWNLOAD_ORIGIN_AUTH_TOKEN and DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE' >&2
+  exit 2
+fi
+if [[ -n "$origin_auth_token_file" ]]; then
+  if [[ ! -r "$origin_auth_token_file" || ! -f "$origin_auth_token_file" ]]; then
+    echo "DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE is not a readable regular file: $origin_auth_token_file" >&2
+    exit 2
+  fi
+  origin_auth_token="$(tr -d '\r\n' < "$origin_auth_token_file")"
+  if [[ -z "$origin_auth_token" ]]; then
+    echo "DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE is empty: $origin_auth_token_file" >&2
+    exit 2
+  fi
+fi
+case "$require_origin_auth" in
+  true | false) ;;
+  *) echo 'DOWNLOAD_REQUIRE_ORIGIN_AUTH must be true or false' >&2; exit 2 ;;
+esac
+if [[ -n "$origin_auth_token" ]]; then
+  if [[ -z "$cdn" ]]; then
+    echo 'DOWNLOAD_ORIGIN_AUTH_TOKEN requires DOWNLOAD_CDN_DOMAIN' >&2
+    exit 2
+  fi
+  if (( ${#origin_auth_token} < 16 || ${#origin_auth_token} > 255 )) || [[ ! "$origin_auth_token" =~ ^[A-Za-z0-9._~+-]+$ ]]; then
+    echo 'DOWNLOAD_ORIGIN_AUTH_TOKEN must be 16-255 characters of [A-Za-z0-9._~+-]' >&2
+    exit 2
+  fi
+fi
+if [[ "$require_origin_auth" == true && -z "$origin_auth_token" ]]; then
+  echo 'DOWNLOAD_REQUIRE_ORIGIN_AUTH=true requires DOWNLOAD_CDN_DOMAIN and DOWNLOAD_ORIGIN_AUTH_TOKEN or DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE' >&2
+  exit 2
+fi
+
+origin_auth_filter='/^@ORIGIN_AUTH_BEGIN@$/,/^@ORIGIN_AUTH_END@$/d'
+cdn_redirect_open_filter=''
+cdn_redirect_transition_filter='/^@CDN_REDIRECT_TRANSITION_BEGIN@$/,/^@CDN_REDIRECT_TRANSITION_END@$/d'
+cdn_redirect_strict_filter='/^@CDN_REDIRECT_STRICT_BEGIN@$/,/^@CDN_REDIRECT_STRICT_END@$/d'
+if [[ -n "$origin_auth_token" ]]; then
+  origin_auth_filter=''
+  cdn_redirect_open_filter='/^@CDN_REDIRECT_OPEN_BEGIN@$/,/^@CDN_REDIRECT_OPEN_END@$/d'
+  if [[ "$require_origin_auth" == true ]]; then
+    cdn_redirect_strict_filter=''
+  else
+    cdn_redirect_transition_filter=''
+  fi
 fi
 
 site_domain="$mirror"
@@ -94,8 +145,14 @@ done
 re() { printf '%s' "$1" | sed 's/\./\\\\./g'; }
 sed \
   -e "$cdn_filter" \
+  -e "$origin_auth_filter" \
+  -e "$cdn_redirect_open_filter" \
+  -e "$cdn_redirect_transition_filter" \
+  -e "$cdn_redirect_strict_filter" \
   -e '/^@CDN_.*@$/d' \
+  -e '/^@ORIGIN_AUTH_.*@$/d' \
   -e "s|@DOWNLOAD_CDN@|$cdn|g" \
+  -e "s|@DOWNLOAD_ORIGIN_AUTH_TOKEN@|$origin_auth_token|g" \
   -e "$cache_filter" \
   -e '/^@CACHE_.*@$/d' \
   -e "s|@MIRROR_RE@|$(re "$mirror")|g" \
