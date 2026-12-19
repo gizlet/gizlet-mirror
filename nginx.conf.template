@@ -7,6 +7,8 @@
 
 # The Worker checks Origin (Better Auth, CORS) against @ORIGIN@'s origins, so the mirror's
 # origins are sent upstream as the ones they stand for.
+map_hash_bucket_size 512;
+
 map $http_origin $gizlet_mirror_origin {
     default                 $http_origin;
     "https://@MIRROR@"      "https://@ORIGIN@";
@@ -65,6 +67,21 @@ map $request_uri $gizlet_cdn_eligible {
     "~^/assets/(?:gizlet\.io|github\.com)/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.+-]*/[A-Za-z0-9_-][A-Za-z0-9_.+-]*\.gzla?\?sha256=[a-f0-9]{64}$" 1;
 }
 
+@ORIGIN_AUTH_BEGIN@
+# Authenticate CDN origin pulls with a shared Bearer token and strip that token
+# before forwarding to the upstream origin.
+map $http_authorization $gizlet_origin_authorized {
+    default 0;
+    "Bearer @DOWNLOAD_ORIGIN_AUTH_TOKEN@" 1;
+}
+
+map "$gizlet_origin_authorized:$http_authorization" $gizlet_upstream_authorization {
+    "~^1:" "";
+    default $http_authorization;
+}
+@ORIGIN_AUTH_END@
+
+@CDN_REDIRECT_OPEN_BEGIN@
 # Redirect eligible public downloads to the download CDN even when browsers send
 # site cookies or handhelds attach device/session headers (clients drop mirror
 # credentials before following cross-origin 307s), while letting download CDNs
@@ -76,6 +93,41 @@ map "$request_method:$gizlet_cdn_eligible:$http_x_gizlet_download_redirect" $giz
     "HEAD:1:" 1;
     "HEAD:1:1" 1;
 }
+@CDN_REDIRECT_OPEN_END@
+
+@CDN_REDIRECT_TRANSITION_BEGIN@
+# Transition mode: accept either the configured origin Bearer token or legacy
+# X-Gizlet-Download-Redirect: 0 while rolling out CDN origin authentication.
+map "$gizlet_origin_authorized:$request_method:$gizlet_cdn_eligible:$http_x_gizlet_download_redirect" $gizlet_redirect_download {
+    default 0;
+    "0:GET:1:" 1;
+    "0:GET:1:1" 1;
+    "0:HEAD:1:" 1;
+    "0:HEAD:1:1" 1;
+}
+@CDN_REDIRECT_TRANSITION_END@
+
+@CDN_REDIRECT_STRICT_BEGIN@
+# Strict mode: ignore unauthenticated X-Gizlet-Download-Redirect: 0 bypasses and
+# deny direct download proxies unless the request carries the origin Bearer token.
+map "$gizlet_origin_authorized:$request_method:$gizlet_cdn_eligible" $gizlet_redirect_download {
+    default 0;
+    "0:GET:1" 1;
+    "0:HEAD:1" 1;
+}
+
+map $uri $gizlet_direct_download_path {
+    default 0;
+    "~^/assets/releases/" 1;
+    "~^/assets/(?:macos|windows)/releases/" 1;
+    "~*\.(?:gzl|gzla|img\.gz|sqfs|gizlet|exe|dmg|zip|tar\.gz|tgz|xz|zst|iso|img|pkg|msi|appimage)$" 1;
+}
+
+map "$gizlet_origin_authorized:$gizlet_direct_download_path" $gizlet_deny_direct_download {
+    default 0;
+    "0:1" 1;
+}
+@CDN_REDIRECT_STRICT_END@
 @CDN_END@
 
 # Plain HTTP: ACME challenges for the certificate, everything else to HTTPS.
@@ -196,6 +248,12 @@ server {
             add_header Cache-Control "private, no-store" always;
             return 307 https://@DOWNLOAD_CDN@$request_uri;
         }
+@CDN_REDIRECT_STRICT_BEGIN@
+        if ($gizlet_deny_direct_download) {
+            add_header Cache-Control "private, no-store" always;
+            return 403;
+        }
+@CDN_REDIRECT_STRICT_END@
 @CDN_END@
         gzip off;
         proxy_set_header Host @ORIGIN@;
@@ -203,6 +261,9 @@ server {
         proxy_set_header Accept-Encoding "";
         proxy_set_header Cookie "";
         proxy_set_header X-Gizlet-Download-Redirect "";
+@ORIGIN_AUTH_BEGIN@
+        proxy_set_header Authorization $gizlet_upstream_authorization;
+@ORIGIN_AUTH_END@
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Forwarded-Proto https;

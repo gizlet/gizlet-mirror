@@ -7,7 +7,7 @@ if [[ "$cache_enabled" == true ]] && ! awk '$5 == "/cache" { mounted = 1 } END {
   exit 1
 fi
 
-CACHE_PATH=/cache/nginx render.sh "${MIRROR_DOMAIN:-}" > /etc/nginx/conf.d/default.conf
+(umask 077 && CACHE_PATH=/cache/nginx render.sh "${MIRROR_DOMAIN:-}" > /etc/nginx/conf.d/default.conf)
 if [[ "$cache_enabled" == true ]]; then
   install -d -o nginx -g nginx /cache/nginx
 fi

@@ -24,6 +24,9 @@ With caching enabled, mount a persistent directory or Docker named volume at `/c
 | --- | --- | --- |
 | `MIRROR_DOMAIN` | Required | Domain to serve, without a scheme |
 | `DOWNLOAD_CDN_DOMAIN` | Unset | Optional HTTPS hostname for compatible public downloads |
+| `DOWNLOAD_ORIGIN_AUTH_TOKEN` | Unset | Optional shared Bearer token (16–255 chars of `[A-Za-z0-9._~+-]`) authorizing CDN origin pulls on `Authorization: Bearer <token>` (requires `DOWNLOAD_CDN_DOMAIN`; mutually exclusive with `DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE`) |
+| `DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE` | Unset | Optional path to a readable file containing the shared CDN origin Bearer token |
+| `DOWNLOAD_REQUIRE_ORIGIN_AUTH` | `false` | Set to `true` (with `DOWNLOAD_CDN_DOMAIN` and an origin token) to ignore unauthenticated `X-Gizlet-Download-Redirect: 0` bypasses and return `403` for direct download proxies while keeping small metadata/artwork assets accessible |
 | `ORIGIN_DOMAIN` | `gizlet.io` | Gizlet origin |
 | `SERVE_SITE` | `true` | Set to `false` to serve only the API and downloads |
 | `SSL_CERT`, `SSL_KEY` | `/etc/letsencrypt/live/<mirror>/fullchain.pem`, `privkey.pem` | Mirror certificate and key |
@@ -50,6 +53,8 @@ The OS release lookup at `https://<mirror>/api/v1/os/releases/latest` uses the s
 ### Optional download redirects
 
 Set `DOWNLOAD_CDN_DOMAIN` to a hostname serving the same asset paths. GET and HEAD requests for versioned desktop installers (`.exe`, `.dmg`, `.zip`), versioned OS card images (`.img.gz`), and SHA-256-pinned store packages (`.gzl` and `.gzla`) receive a temporary 307 to the same path and query, even when browsers send site cookies or handhelds send `X-Gizlet-Device` / `Authorization` (clients drop mirror credentials before following the cross-origin redirect). For other OS release files (such as OTA manifests and launcher updates), the client must send `X-Gizlet-Download-Redirect: 1` so legacy updaters keep streaming through the mirror. Clients must trust the target and verify their original signed release and digests. Requests with `X-Gizlet-Download-Redirect: 0` (for download CDNs pulling through this mirror as their origin) continue through the mirror with `X-Gizlet-Download-Redirect` stripped upstream, as do unpinned packages, update pointers and all API calls. Leave the variable unset to proxy all downloads.
+
+To authenticate CDN origin pulls and block unauthenticated direct downloads on the mirror, set `DOWNLOAD_ORIGIN_AUTH_TOKEN` or `DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE` (preferred for secret mounts). Requests carrying `Authorization: Bearer <token>` bypass download redirects and stream from `ORIGIN_DOMAIN` with the origin `Authorization` header stripped upstream. During rollout (`DOWNLOAD_REQUIRE_ORIGIN_AUTH=false`), legacy `X-Gizlet-Download-Redirect: 0` remains accepted alongside the Bearer token. Once the CDN sends the Bearer token, set `DOWNLOAD_REQUIRE_ORIGIN_AUTH=true` so unauthenticated `X-Gizlet-Download-Redirect: 0` headers are ignored (eligible paths still 307 to the CDN) and unauthenticated direct downloads under release paths or binary package extensions return `403`, while update metadata (`latest.json`) and small artwork remain reachable.
 
 ### Local cache
 

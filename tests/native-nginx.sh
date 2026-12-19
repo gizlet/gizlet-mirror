@@ -195,6 +195,12 @@ http {
             add_header Cache-Control 'no-cache';
             return 200 '{"version":"1.0.0"}';
         }
+
+        location = /assets/github.com/gizlet/pm-gta-sa/v0.1.0/icon.png {
+            default_type image/png;
+            add_header X-Seen-Authorization "\$http_authorization";
+            return 200 'png-bytes';
+        }
     }
 }
 EOF
@@ -252,7 +258,7 @@ request() {
     "$@" "https://$host:$https_port$path"
 }
 
-unset SERVE_SITE CACHE_ENABLED S3_BUCKET DOWNLOAD_CDN_DOMAIN
+unset SERVE_SITE CACHE_ENABLED S3_BUCKET DOWNLOAD_CDN_DOMAIN DOWNLOAD_ORIGIN_AUTH_TOKEN DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE DOWNLOAD_REQUIRE_ORIGIN_AUTH
 check_ai() {
   request mirror.test /api/v1/chat/completions -H 'Content-Type: application/json' --data '{"stream":false}'
   grep -Fxq '{"content":"https://origin.test/device"}' "$work/body"
@@ -601,10 +607,119 @@ for bad in mirror.test www.mirror.test 'https://downloads.test' 'downloads.test/
     exit 1
   fi
 done
+
+# CDN origin Bearer token authentication: transition mode and strict direct-download blocking.
+origin_token="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+printf '%s\n' "$origin_token" > "$work/origin-token"
+chmod 600 "$work/origin-token"
+
+kill "${pids[2]}"
+wait "${pids[2]}"
+unset 'pids[2]'
+DOWNLOAD_CDN_DOMAIN=downloads.test CACHE_ENABLED=false \
+  DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE="$work/origin-token" DOWNLOAD_REQUIRE_ORIGIN_AUTH=false start_mirror
+for _ in {1..15}; do
+  if request mirror.test /api/v1 2>/dev/null; then break; fi
+  sleep 1
+done
+redirected "$pkg?sha256=$sha"
+request mirror.test "$pkg?sha256=$sha" -H "Authorization: Bearer $origin_token"
+grep -q '^HTTP/.* 200' "$work/headers"
+absent '^X-Seen-Authorization: .'
+request mirror.test "$asset_pkg?sha256=$asset_sha" -H "Authorization: Bearer $origin_token" -H 'Range: bytes=5-10'
+grep -q '^HTTP/.* 206' "$work/headers"
+absent '^X-Seen-Authorization: .'
+printf 'shared' | cmp - "$work/body"
+# Transition mode still accepts legacy X-Gizlet-Download-Redirect: 0 during CDN rollout.
+request mirror.test "$pkg?sha256=$sha" -H 'X-Gizlet-Download-Redirect: 0'
+grep -q '^HTTP/.* 200' "$work/headers"
+absent '^X-Seen-Redirect: .'
+
+kill "${pids[2]}"
+wait "${pids[2]}"
+unset 'pids[2]'
+DOWNLOAD_CDN_DOMAIN=downloads.test CACHE_ENABLED=false \
+  DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE="$work/origin-token" DOWNLOAD_REQUIRE_ORIGIN_AUTH=true start_mirror
+for _ in {1..15}; do
+  if request mirror.test /api/v1 2>/dev/null; then break; fi
+  sleep 1
+done
+# Authenticated CDN origin pulls bypass 307 and 403 and strip Authorization upstream.
+request mirror.test "$pkg?sha256=$sha" -H "Authorization: Bearer $origin_token"
+grep -q '^HTTP/.* 200' "$work/headers"
+absent '^X-Seen-Authorization: .'
+request mirror.test "$asset_pkg?sha256=$asset_sha" -H "Authorization: Bearer $origin_token" -H 'Range: bytes=5-10'
+grep -q '^HTTP/.* 206' "$work/headers"
+absent '^X-Seen-Authorization: .'
+printf 'shared' | cmp - "$work/body"
+request mirror.test "$artifact" -H "Authorization: Bearer $origin_token"
+grep -q '^HTTP/.* 200' "$work/headers"
+cmp "$work/artifact" "$work/body"
+request mirror.test /assets/macos/releases/v1.2.3/Gizlet.dmg -H "Authorization: Bearer $origin_token"
+grep -q '^HTTP/.* 200' "$work/headers"
+# Unauthenticated callers still receive 307 on eligible downloads, even if spoofing X-Gizlet-Download-Redirect: 0.
+redirected /assets/releases/v1.2.3/soc/allwinner/h700/gizlet-os-h700.img.gz -H 'X-Gizlet-Download-Redirect: 0'
+redirected /assets/macos/releases/v1.2.3/Gizlet.dmg -H 'X-Gizlet-Download-Redirect: 0'
+redirected "$pkg?sha256=$sha" -H 'X-Gizlet-Download-Redirect: 0'
+redirected "$asset_pkg?sha256=$asset_sha" -H 'X-Gizlet-Download-Redirect: 0'
+redirected "$artifact" -H 'X-Gizlet-Download-Redirect: 1'
+redirected "$pkg?sha256=$sha" -H 'Authorization: Bearer wrong-origin-token-0000'
+# Unauthenticated direct download bypasses are denied with 403.
+for blocked in \
+  "$artifact" \
+  "$asset_pkg" \
+  "$asset_pkg?sha256=${asset_sha%?}" \
+  "$asset_pkg?sha256=$asset_sha&other=1" \
+  "$pkg" \
+  "$pkg?sha256=$sha&other=1" \
+  "/assets/releases/v1.2.3/soc/allwinner/h700/gizlet-os-h700.img.gz?bypass=1"; do
+  request mirror.test "$blocked" --no-fail
+  grep -q '^HTTP/.* 403' "$work/headers"
+  grep -qi '^Cache-Control: private, no-store' "$work/headers"
+done
+request mirror.test "$artifact" -H 'X-Gizlet-Download-Redirect: 0' --no-fail
+grep -q '^HTTP/.* 403' "$work/headers"
+request mirror.test "$artifact" -H 'Authorization: Bearer wrong-origin-token-0000' --no-fail
+grep -q '^HTTP/.* 403' "$work/headers"
+# Non-download metadata, artwork, and API remain accessible; user Authorization stays intact on allowed assets.
+for manifest in /assets/macos/latest.json /assets/windows/update.json; do
+  request mirror.test "$manifest"
+  grep -q '^HTTP/.* 200' "$work/headers"
+done
+request mirror.test /assets/github.com/gizlet/pm-gta-sa/v0.1.0/icon.png -H 'Authorization: Bearer device-session'
+grep -q '^HTTP/.* 200' "$work/headers"
+grep -qi '^X-Seen-Authorization: Bearer device-session' "$work/headers"
+request mirror.test /api/v1/os/releases/latest
+grep -q '^HTTP/.* 200' "$work/headers"
+
+# Origin auth validation errors in render.sh.
+if DOWNLOAD_ORIGIN_AUTH_TOKEN="$origin_token" "$here/render.sh" mirror.test > /dev/null 2>"$work/invalid.log"; then
+  echo 'accepted DOWNLOAD_ORIGIN_AUTH_TOKEN without DOWNLOAD_CDN_DOMAIN' >&2
+  exit 1
+fi
+if DOWNLOAD_CDN_DOMAIN=downloads.test DOWNLOAD_REQUIRE_ORIGIN_AUTH=true "$here/render.sh" mirror.test > /dev/null 2>"$work/invalid.log"; then
+  echo 'accepted DOWNLOAD_REQUIRE_ORIGIN_AUTH=true without token' >&2
+  exit 1
+fi
+if DOWNLOAD_CDN_DOMAIN=downloads.test DOWNLOAD_ORIGIN_AUTH_TOKEN="$origin_token" DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE="$work/origin-token" "$here/render.sh" mirror.test > /dev/null 2>"$work/invalid.log"; then
+  echo 'accepted both token and token file' >&2
+  exit 1
+fi
+for bad_tok in 'short' 'has space 0123456789' 'has"quote0123456789' 'has;semi01234567890'; do
+  if DOWNLOAD_CDN_DOMAIN=downloads.test DOWNLOAD_ORIGIN_AUTH_TOKEN="$bad_tok" "$here/render.sh" mirror.test > /dev/null 2>"$work/invalid.log"; then
+    echo "accepted invalid origin auth token: $bad_tok" >&2
+    exit 1
+  fi
+done
+if DOWNLOAD_CDN_DOMAIN=downloads.test DOWNLOAD_ORIGIN_AUTH_TOKEN="$origin_token" DOWNLOAD_REQUIRE_ORIGIN_AUTH=invalid "$here/render.sh" mirror.test > /dev/null 2>"$work/invalid.log"; then
+  echo 'accepted invalid DOWNLOAD_REQUIRE_ORIGIN_AUTH value' >&2
+  exit 1
+fi
+
 kill "${pids[1]}"
 wait "${pids[1]}" || true
 unset 'pids[1]'
-request mirror.test "$artifact" --no-fail
+request mirror.test "$artifact" -H "Authorization: Bearer $origin_token" --no-fail
 grep -q '^HTTP/.* 502' "$work/headers"
 if SERVE_SITE=invalid "$here/render.sh" mirror.test > /dev/null 2>"$work/invalid.log"; then
   echo 'render.sh accepted an invalid SERVE_SITE value' >&2
