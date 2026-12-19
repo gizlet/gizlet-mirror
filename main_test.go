@@ -464,7 +464,7 @@ func TestNginxConfigSplitAssets(t *testing.T) {
 			t.Fatalf("no CDN eligibility regexes found in:\n%s", eligibleBlock)
 		}
 
-		redirectBlock := extractNginxBlock(t, cfg, `map "$request_method:$gizlet_cdn_eligible:$http_x_gizlet_download_redirect:$http_authorization:$http_x_gizlet_device:$http_cookie" $gizlet_redirect_download`)
+		redirectBlock := extractNginxBlock(t, cfg, `map "$request_method:$gizlet_cdn_eligible:$http_x_gizlet_download_redirect" $gizlet_redirect_download`)
 		exactRuleRe := regexp.MustCompile(`^\s*"([^"]+)"\s+(\S+);\s*$`)
 		redirectKeys := map[string]string{}
 		for _, line := range strings.Split(redirectBlock, "\n") {
@@ -473,7 +473,7 @@ func TestNginxConfigSplitAssets(t *testing.T) {
 			}
 		}
 
-		willRedirect := func(method, uri, redirectHdr, authHdr, deviceHdr, cookieHdr string) bool {
+		willRedirect := func(method, uri, redirectHdr string) bool {
 			eligible := "0"
 			for _, rule := range eligibleRules {
 				if rule.re.MatchString(uri) {
@@ -485,46 +485,52 @@ func TestNginxConfigSplitAssets(t *testing.T) {
 					break
 				}
 			}
-			key := strings.Join([]string{method, eligible, redirectHdr, authHdr, deviceHdr, cookieHdr}, ":")
+			key := strings.Join([]string{method, eligible, redirectHdr}, ":")
 			return redirectKeys[key] == "1"
 		}
 
 		hostedGzla := "/assets/gizlet.io/alice/sky-merchant/v0.1.0-dev.5/io.gizlet.sky-merchant-assets-common.gzla?sha256=" + assetSHA
 		githubGzla := "/assets/github.com/fixture/app/v1.0.0+build.2/io.gizlet.fixture-assets-hd_v2.gzla?sha256=" + assetSHA
 		hostedGzl := "/assets/gizlet.io/alice/sky-merchant/v0.1.0-dev.5/io.gizlet.sky-merchant-0.1.0-dev.5-aarch64-unknown-linux-gnu-lite.gzl?sha256=" + pkgSHA
+		osCardImg := "/assets/releases/v0.27.0/soc/allwinner/h700/gizlet-os-h700.img.gz"
+		osManifest := "/assets/releases/v0.27.0/manifest.json"
+		winInstaller := "/assets/windows/releases/v0.16.4/GizletSetup-0.16.4-x64.exe"
 
 		cases := []struct {
 			name        string
 			method      string
 			uri         string
 			redirectHdr string
-			authHdr     string
-			deviceHdr   string
-			cookieHdr   string
 			want        bool
 		}{
-			{"anonymous GET gizlet.io .gzla", http.MethodGet, hostedGzla, "", "", "", "", true},
-			{"anonymous HEAD gizlet.io .gzla", http.MethodHead, hostedGzla, "", "", "", "", true},
-			{"anonymous GET github.com .gzla", http.MethodGet, githubGzla, "", "", "", "", true},
-			{"explicit redirect header .gzla", http.MethodGet, hostedGzla, "1", "", "", "", true},
-			{"anonymous GET gizlet.io .gzl", http.MethodGet, hostedGzl, "", "", "", "", true},
-			{"cookie blocks .gzla redirect", http.MethodGet, hostedGzla, "", "", "", "session_token=drop", false},
-			{"authorization blocks .gzla redirect", http.MethodGet, hostedGzla, "", "Bearer device-session", "", "", false},
-			{"device header blocks .gzla redirect", http.MethodGet, hostedGzla, "", "", "0123456789abcdef", "", false},
-			{"origin-pull opt-out blocks .gzla redirect", http.MethodGet, hostedGzla, "0", "", "", "", false},
-			{"POST blocks .gzla redirect", http.MethodPost, hostedGzla, "", "", "", "", false},
-			{"unpinned .gzla without sha256", http.MethodGet, "/assets/gizlet.io/alice/sky-merchant/v0.1.0-dev.5/io.gizlet.sky-merchant-assets-common.gzla", "", "", "", "", false},
-			{"short sha256 (63 hex)", http.MethodGet, "/assets/gizlet.io/alice/sky-merchant/v0.1.0-dev.5/io.gizlet.sky-merchant-assets-common.gzla?sha256=" + assetSHA[:63], "", "", "", "", false},
-			{"long sha256 (65 hex)", http.MethodGet, hostedGzla + "0", "", "", "", "", false},
-			{"uppercase sha256", http.MethodGet, "/assets/gizlet.io/alice/sky-merchant/v0.1.0-dev.5/io.gizlet.sky-merchant-assets-common.gzla?sha256=" + strings.ToUpper(assetSHA), "", "", "", "", false},
-			{"non-hex sha256", http.MethodGet, "/assets/gizlet.io/alice/sky-merchant/v0.1.0-dev.5/io.gizlet.sky-merchant-assets-common.gzla?sha256=g" + assetSHA[1:], "", "", "", "", false},
-			{"extra query parameter", http.MethodGet, hostedGzla + "&other=1", "", "", "", "", false},
-			{"wrong extension .gzlb", http.MethodGet, "/assets/gizlet.io/alice/sky-merchant/v0.1.0-dev.5/io.gizlet.sky-merchant-assets-common.gzlb?sha256=" + assetSHA, "", "", "", "", false},
-			{"wrong extension .gzlaa", http.MethodGet, "/assets/gizlet.io/alice/sky-merchant/v0.1.0-dev.5/io.gizlet.sky-merchant-assets-common.gzlaa?sha256=" + assetSHA, "", "", "", "", false},
-			{"dotdot path traversal", http.MethodGet, "/assets/gizlet.io/alice/../sky-merchant/v0.1.0-dev.5/io.gizlet.sky-merchant-assets-common.gzla?sha256=" + assetSHA, "", "", "", "", false},
+			{"GET gizlet.io .gzla", http.MethodGet, hostedGzla, "", true},
+			{"HEAD gizlet.io .gzla", http.MethodHead, hostedGzla, "", true},
+			{"GET github.com .gzla", http.MethodGet, githubGzla, "", true},
+			{"explicit redirect header .gzla", http.MethodGet, hostedGzla, "1", true},
+			{"GET gizlet.io .gzl", http.MethodGet, hostedGzl, "", true},
+			{"GET OS card image .img.gz without redirect header", http.MethodGet, osCardImg, "", true},
+			{"GET OS card image .img.gz with redirect header", http.MethodGet, osCardImg, "1", true},
+			{"origin-pull opt-out blocks OS card image .img.gz", http.MethodGet, osCardImg, "0", false},
+			{"legacy OS manifest without redirect header stays on mirror", http.MethodGet, osManifest, "", false},
+			{"opted-in OS manifest redirects", http.MethodGet, osManifest, "1", true},
+			{"origin-pull opt-out blocks OS manifest", http.MethodGet, osManifest, "0", false},
+			{"GET Windows installer redirects", http.MethodGet, winInstaller, "", true},
+			{"origin-pull opt-out blocks Windows installer", http.MethodGet, winInstaller, "0", false},
+			{"origin-pull opt-out blocks .gzla redirect", http.MethodGet, hostedGzla, "0", false},
+			{"origin-pull opt-out blocks .gzl redirect", http.MethodGet, hostedGzl, "0", false},
+			{"POST blocks .gzla redirect", http.MethodPost, hostedGzla, "", false},
+			{"unpinned .gzla without sha256", http.MethodGet, "/assets/gizlet.io/alice/sky-merchant/v0.1.0-dev.5/io.gizlet.sky-merchant-assets-common.gzla", "", false},
+			{"short sha256 (63 hex)", http.MethodGet, "/assets/gizlet.io/alice/sky-merchant/v0.1.0-dev.5/io.gizlet.sky-merchant-assets-common.gzla?sha256=" + assetSHA[:63], "", false},
+			{"long sha256 (65 hex)", http.MethodGet, hostedGzla + "0", "", false},
+			{"uppercase sha256", http.MethodGet, "/assets/gizlet.io/alice/sky-merchant/v0.1.0-dev.5/io.gizlet.sky-merchant-assets-common.gzla?sha256=" + strings.ToUpper(assetSHA), "", false},
+			{"non-hex sha256", http.MethodGet, "/assets/gizlet.io/alice/sky-merchant/v0.1.0-dev.5/io.gizlet.sky-merchant-assets-common.gzla?sha256=g" + assetSHA[1:], "", false},
+			{"extra query parameter", http.MethodGet, hostedGzla + "&other=1", "", false},
+			{"wrong extension .gzlb", http.MethodGet, "/assets/gizlet.io/alice/sky-merchant/v0.1.0-dev.5/io.gizlet.sky-merchant-assets-common.gzlb?sha256=" + assetSHA, "", false},
+			{"wrong extension .gzlaa", http.MethodGet, "/assets/gizlet.io/alice/sky-merchant/v0.1.0-dev.5/io.gizlet.sky-merchant-assets-common.gzlaa?sha256=" + assetSHA, "", false},
+			{"dotdot path traversal", http.MethodGet, "/assets/gizlet.io/alice/../sky-merchant/v0.1.0-dev.5/io.gizlet.sky-merchant-assets-common.gzla?sha256=" + assetSHA, "", false},
 		}
 		for _, tc := range cases {
-			if got := willRedirect(tc.method, tc.uri, tc.redirectHdr, tc.authHdr, tc.deviceHdr, tc.cookieHdr); got != tc.want {
+			if got := willRedirect(tc.method, tc.uri, tc.redirectHdr); got != tc.want {
 				t.Errorf("%s: redirect=%v, want %v (uri=%q)", tc.name, got, tc.want, tc.uri)
 			}
 		}

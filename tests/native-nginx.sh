@@ -531,8 +531,12 @@ request mirror.test "$artifact"
 cmp "$work/artifact" "$work/body"
 redirected "$artifact" -H 'X-Gizlet-Download-Redirect: 1' -H 'Range: bytes=5-9'
 redirected /assets/releases/v1.2.3-dev.4/launcher/bin -H 'X-Gizlet-Download-Redirect: 1'
+redirected /assets/releases/v1.2.3/soc/allwinner/h700/gizlet-os-h700.img.gz
+redirected /assets/releases/v1.2.3/soc/allwinner/h700/gizlet-os-h700.img.gz -H 'Cookie: session_token=drop'
 redirected /assets/windows/releases/v1.2.3/GizletSetup-1.2.3-x64.exe -I
+redirected /assets/windows/releases/v1.2.3/GizletSetup-1.2.3-x64.exe -H 'Cookie: session_token=drop'
 redirected /assets/macos/releases/v1.2.3/Gizlet.dmg
+redirected /assets/macos/releases/v1.2.3/Gizlet.dmg -H 'Cookie: session_token=drop'
 redirected "$pkg?sha256=$sha"
 redirected "/assets/gizlet.io/fixture/app/v0.1.0/demo.gzl?sha256=$sha"
 redirected "$asset_pkg?sha256=$asset_sha"
@@ -541,15 +545,17 @@ redirected "$asset_pkg?sha256=$asset_sha" -H 'Range: bytes=5-10'
 redirected "$gh_asset_pkg?sha256=$asset_sha"
 redirected "$gh_asset_pkg?sha256=$asset_sha" -H 'X-Gizlet-Download-Redirect: 1'
 redirected "/assets/github.com/gizlet/pm-gta-sa/v0.1.0/io.gizlet.pm-gta-sa-assets-zh-patch.gzla?sha256=$asset_sha"
-for header in 'Authorization: Bearer device-session' 'X-Gizlet-Device: fixture' 'Cookie: session_token=drop' 'X-Gizlet-Download-Redirect: 0'; do
-  request mirror.test "$pkg?sha256=$sha" -H "$header"
-  grep -q '^HTTP/.* 200' "$work/headers"
-  absent '^X-Seen-Redirect: .'
-  request mirror.test "$asset_pkg?sha256=$asset_sha" -H "$header"
-  grep -q '^HTTP/.* 200' "$work/headers"
-  absent '^X-Seen-Redirect: .'
-  cmp "$work/asset.gzla" "$work/body"
+for header in 'Authorization: Bearer device-session' 'X-Gizlet-Device: fixture' 'Cookie: session_token=drop'; do
+  redirected "$pkg?sha256=$sha" -H "$header"
+  redirected "$asset_pkg?sha256=$asset_sha" -H "$header"
 done
+request mirror.test "$pkg?sha256=$sha" -H 'X-Gizlet-Download-Redirect: 0'
+grep -q '^HTTP/.* 200' "$work/headers"
+absent '^X-Seen-Redirect: .'
+request mirror.test "$asset_pkg?sha256=$asset_sha" -H 'X-Gizlet-Download-Redirect: 0'
+grep -q '^HTTP/.* 200' "$work/headers"
+absent '^X-Seen-Redirect: .'
+cmp "$work/asset.gzla" "$work/body"
 request mirror.test "$asset_pkg?sha256=$asset_sha" -H 'X-Gizlet-Download-Redirect: 0' -H 'Range: bytes=5-10'
 grep -q '^HTTP/.* 206' "$work/headers"
 grep -qi "^Content-Range: bytes 5-10/$asset_size" "$work/headers"

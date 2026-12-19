@@ -54,23 +54,27 @@ map "$upstream_status:$upstream_http_cache_control" $gizlet_skip_store {
 @CACHE_END@
 
 @CDN_BEGIN@
-# Legacy OS updaters either refuse an off-site response or do not follow it.
+# Legacy OS updaters either refuse an off-site response or do not follow it,
+# while browser card-image downloads (.img.gz) never send the opt-in header.
 # Match the original URI so only public file names and a package digest travel.
 map $request_uri $gizlet_cdn_eligible {
     default 0;
+    "~^/assets/releases/v[0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+\.img\.gz$" 1;
     "~^/assets/releases/v[0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+$" $http_x_gizlet_download_redirect;
     "~^/assets/(?:macos|windows)/releases/v[0-9]+\.[0-9]+\.[0-9]+/[A-Za-z0-9][A-Za-z0-9._-]*\.(?:exe|dmg|zip)$" 1;
     "~^/assets/(?:gizlet\.io|github\.com)/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.+-]*/[A-Za-z0-9_-][A-Za-z0-9_.+-]*\.gzla?\?sha256=[a-f0-9]{64}$" 1;
 }
 
-# Keep credentialed requests on the mirror for download attribution, and let
-# download CDNs using this mirror as their origin opt out of the redirect.
-map "$request_method:$gizlet_cdn_eligible:$http_x_gizlet_download_redirect:$http_authorization:$http_x_gizlet_device:$http_cookie" $gizlet_redirect_download {
+# Redirect eligible public downloads to the download CDN even when browsers send
+# site cookies or handhelds attach device/session headers (clients drop mirror
+# credentials before following cross-origin 307s), while letting download CDNs
+# using this mirror as their origin opt out with X-Gizlet-Download-Redirect: 0.
+map "$request_method:$gizlet_cdn_eligible:$http_x_gizlet_download_redirect" $gizlet_redirect_download {
     default 0;
-    "GET:1::::" 1;
-    "GET:1:1:::" 1;
-    "HEAD:1::::" 1;
-    "HEAD:1:1:::" 1;
+    "GET:1:" 1;
+    "GET:1:1" 1;
+    "HEAD:1:" 1;
+    "HEAD:1:1" 1;
 }
 @CDN_END@
 
