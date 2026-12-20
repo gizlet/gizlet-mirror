@@ -24,6 +24,7 @@ With caching enabled, mount a persistent directory or Docker named volume at `/c
 | --- | --- | --- |
 | `MIRROR_DOMAIN` | Required | Domain to serve, without a scheme |
 | `DOWNLOAD_CDN_DOMAIN` | Unset | Optional HTTPS hostname for compatible public downloads |
+| `STORE_ART_CDN_DOMAIN` | Unset | Public Store image hostname registered for this mirror at the origin. Can match `DOWNLOAD_CDN_DOMAIN` |
 | `DOWNLOAD_ORIGIN_AUTH_TOKEN` | Unset | Optional shared Bearer token (16–255 chars of `[A-Za-z0-9._~+-]`) authorizing CDN origin pulls on `Authorization: Bearer <token>` (requires `DOWNLOAD_CDN_DOMAIN`; mutually exclusive with `DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE`) |
 | `DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE` | Unset | Optional path to a readable file containing the shared CDN origin Bearer token |
 | `DOWNLOAD_REQUIRE_ORIGIN_AUTH` | `false` | Set to `true` (with `DOWNLOAD_CDN_DOMAIN` and an origin token) to ignore unauthenticated `X-Gizlet-Download-Redirect: 0` bypasses and return `403` for direct download proxies while keeping small metadata/artwork assets accessible |
@@ -49,6 +50,12 @@ Gizlet AI responses stream through the mirror with the model's text and audio in
 The mirror forwards `/assets/...` to the same path on `ORIGIN_DOMAIN`, including `Authorization` and `X-Gizlet-Device` headers for authenticated package downloads while stripping cookies. With the default origin, Gizlet's download service reads files from Cloudflare R2 and handles GitHub fallbacks. With `CACHE_ENABLED=false`, the mirror streams responses from that service and forwards byte-range requests for resume, checksum headers, and the origin's `Cache-Control` headers.
 
 The OS release lookup at `https://<mirror>/api/v1/os/releases/latest` uses the same path on `ORIGIN_DOMAIN`. The mirror rewrites the returned manifest and signature URLs to `MIRROR_DOMAIN`. A first-party mirror can also use a subdomain of the origin, such as `hk.gizlet.io`. Use a trusted host, since browsers can send origin-domain cookies to subdomains.
+
+### Direct Store images
+
+Set `STORE_ART_CDN_DOMAIN` to advertise an image CDN through `X-Gizlet-Store-Art-CDN` on site and API requests. The mirror overwrites client values and strips this header on `/assets/`. The origin must trust this mirror and allow the same CDN hostname. Otherwise the existing mirror URLs still work.
+
+Public Store images go directly to the CDN without a client token or an extra redirect. Include the full query string in the cache key and preserve it on origin pulls. The origin can cache `?rev=` images for 365 days. Honor shorter lifetimes on legacy URLs and `no-store` on private responses. The download redirect policy and CDN origin authentication apply independently.
 
 ### Optional download redirects
 

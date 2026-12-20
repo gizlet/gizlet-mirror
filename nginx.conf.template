@@ -181,6 +181,8 @@ server {
     proxy_set_header X-Forwarded-Host $host;
     proxy_set_header X-Forwarded-Proto https;
     proxy_set_header X-Gizlet-Client-IP $remote_addr;
+    # Only advertise the configured image host. Empty also strips any client value.
+    proxy_set_header X-Gizlet-Store-Art-CDN "@STORE_ART_CDN@";
     # Uncompressed answers, so sub_filter can rewrite them; gzip below compresses them again.
     proxy_set_header Accept-Encoding "";
 
@@ -261,6 +263,7 @@ server {
         proxy_set_header Accept-Encoding "";
         proxy_set_header Cookie "";
         proxy_set_header X-Gizlet-Download-Redirect "";
+        proxy_set_header X-Gizlet-Store-Art-CDN "";
 @ORIGIN_AUTH_BEGIN@
         proxy_set_header Authorization $gizlet_upstream_authorization;
 @ORIGIN_AUTH_END@
