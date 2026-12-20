@@ -5,6 +5,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 mirror="${1:-}"
 origin="${ORIGIN_DOMAIN:-gizlet.io}"
 cdn="${DOWNLOAD_CDN_DOMAIN:-}"
+art_cdn="${STORE_ART_CDN_DOMAIN:-}"
 origin_auth_token="${DOWNLOAD_ORIGIN_AUTH_TOKEN:-}"
 origin_auth_token_file="${DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE:-}"
 require_origin_auth="${DOWNLOAD_REQUIRE_ORIGIN_AUTH:-false}"
@@ -30,6 +31,11 @@ if [[ -z "$cdn" ]]; then
   cdn_filter='/^@CDN_BEGIN@$/,/^@CDN_END@$/d'
 elif [[ ! "$cdn" =~ $domain || "$cdn" == "$mirror" || "$cdn" == "www.$mirror" ]]; then
   echo 'DOWNLOAD_CDN_DOMAIN must be a hostname distinct from the mirror' >&2
+  exit 2
+fi
+
+if [[ -n "$art_cdn" && ( ! "$art_cdn" =~ $domain || "$art_cdn" == "$mirror" || "$art_cdn" == "www.$mirror" || "$art_cdn" == "$origin" ) ]]; then
+  echo 'STORE_ART_CDN_DOMAIN must be a hostname distinct from the mirror and origin' >&2
   exit 2
 fi
 
@@ -152,6 +158,7 @@ sed \
   -e '/^@CDN_.*@$/d' \
   -e '/^@ORIGIN_AUTH_.*@$/d' \
   -e "s|@DOWNLOAD_CDN@|$cdn|g" \
+  -e "s|@STORE_ART_CDN@|$art_cdn|g" \
   -e "s|@DOWNLOAD_ORIGIN_AUTH_TOKEN@|$origin_auth_token|g" \
   -e "$cache_filter" \
   -e '/^@CACHE_.*@$/d' \

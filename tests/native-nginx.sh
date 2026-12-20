@@ -69,6 +69,12 @@ http {
             return 200 '{"download":"https://origin.test/assets/releases/v1.2.3/artifact","verification_uri":"https://origin.test/device"}';
         }
 
+        location = /api/v1/featured {
+            default_type application/json;
+            add_header X-Seen-Art-CDN "\$http_x_gizlet_store_art_cdn";
+            return 200 '{"icon_url":"https://downloads.test/assets/github.com/fixture/app/v1.0.0/~device/icon.png?rev=2.123","url":"https://origin.test/assets/github.com/fixture/app/v1.0.0/app.gzl?sha256=$sha"}';
+        }
+
         location = /api/v1/os/releases/latest {
             default_type application/json;
             add_header X-Seen-Client-IP "\$http_x_gizlet_client_ip";
@@ -198,6 +204,9 @@ http {
 
         location = /assets/github.com/gizlet/pm-gta-sa/v0.1.0/icon.png {
             default_type image/png;
+            add_header X-Seen-Art-CDN "\$http_x_gizlet_store_art_cdn";
+            add_header X-Seen-Query "\$args";
+            add_header Cache-Control 'public, max-age=31536000, immutable';
             add_header X-Seen-Authorization "\$http_authorization";
             return 200 'png-bytes';
         }
@@ -370,6 +379,8 @@ grep -Fq 'https://mirror.test/api/v1' "$work/body"
 check_ai
 check_hosted mirror.test
 check_schema5 mirror.test
+request mirror.test /api/v1/featured -H 'X-Gizlet-Store-Art-CDN: caller.test'
+absent '^X-Seen-Art-CDN:'
 request www.mirror.test /device
 grep -qi '^Location: https://mirror.test/device' "$work/headers"
 curl -fsS --noproxy '*' --max-time 3 --resolve "mirror.test:$http_port:127.0.0.1" \
@@ -639,11 +650,22 @@ kill "${pids[2]}"
 wait "${pids[2]}"
 unset 'pids[2]'
 DOWNLOAD_CDN_DOMAIN=downloads.test CACHE_ENABLED=false \
-  DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE="$work/origin-token" DOWNLOAD_REQUIRE_ORIGIN_AUTH=true start_mirror
+  DOWNLOAD_ORIGIN_AUTH_TOKEN_FILE="$work/origin-token" DOWNLOAD_REQUIRE_ORIGIN_AUTH=true STORE_ART_CDN_DOMAIN=downloads.test start_mirror
 for _ in {1..15}; do
   if request mirror.test /api/v1 2>/dev/null; then break; fi
   sleep 1
 done
+# Only the configured domain reaches the origin. Direct image links keep their revision.
+request mirror.test /api/v1/featured -H 'X-Gizlet-Store-Art-CDN: caller.test'
+tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Art-CDN: downloads.test'
+grep -Fq 'https://downloads.test/assets/github.com/fixture/app/v1.0.0/~device/icon.png?rev=2.123' "$work/body"
+grep -Fq "https://mirror.test/assets/github.com/fixture/app/v1.0.0/app.gzl?sha256=$sha" "$work/body"
+request mirror.test '/assets/github.com/gizlet/pm-gta-sa/v0.1.0/icon.png?rev=2.123' -H 'X-Gizlet-Store-Art-CDN: caller.test' -H "Authorization: Bearer $origin_token"
+grep -q '^HTTP/.* 200' "$work/headers"
+absent '^X-Seen-Authorization:'
+absent '^X-Seen-Art-CDN:'
+tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Query: rev=2.123'
+tr -d '\r' < "$work/headers" | grep -Fxqi 'Cache-Control: public, max-age=31536000, immutable'
 # Authenticated CDN origin pulls bypass 307 and 403 and strip Authorization upstream.
 request mirror.test "$pkg?sha256=$sha" -H "Authorization: Bearer $origin_token"
 grep -q '^HTTP/.* 200' "$work/headers"
@@ -692,6 +714,12 @@ grep -qi '^X-Seen-Authorization: Bearer device-session' "$work/headers"
 request mirror.test /api/v1/os/releases/latest
 grep -q '^HTTP/.* 200' "$work/headers"
 
+for bad in mirror.test www.mirror.test gizlet.io 'https://downloads.test' 'downloads.test/path'; do
+  if STORE_ART_CDN_DOMAIN="$bad" "$here/render.sh" mirror.test > /dev/null 2>"$work/invalid.log"; then
+    echo 'accepted invalid STORE_ART_CDN_DOMAIN' >&2
+    exit 1
+  fi
+done
 # Origin auth validation errors in render.sh.
 if DOWNLOAD_ORIGIN_AUTH_TOKEN="$origin_token" "$here/render.sh" mirror.test > /dev/null 2>"$work/invalid.log"; then
   echo 'accepted DOWNLOAD_ORIGIN_AUTH_TOKEN without DOWNLOAD_CDN_DOMAIN' >&2
