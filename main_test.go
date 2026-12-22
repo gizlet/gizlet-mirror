@@ -1412,3 +1412,339 @@ http {
 		})
 	}
 }
+
+func generateTestIPCert(t *testing.T, dir string, ips []net.IP) (certPath, keyPath string, rootPool *x509.CertPool) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate IP ECDSA key: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(2),
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		IPAddresses:           ips,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatalf("create IP certificate: %v", err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		t.Fatalf("marshal IP EC key: %v", err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+
+	certPath = filepath.Join(dir, "ip-cert.pem")
+	keyPath = filepath.Join(dir, "ip-key.pem")
+	if err := os.WriteFile(certPath, certPEM, 0o600); err != nil {
+		t.Fatalf("write IP cert: %v", err)
+	}
+	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {
+		t.Fatalf("write IP key: %v", err)
+	}
+	rootPool = x509.NewCertPool()
+	if !rootPool.AppendCertsFromPEM(certPEM) {
+		t.Fatal("failed to parse generated IP cert PEM")
+	}
+	return certPath, keyPath, rootPool
+}
+
+func TestNginxConfigIPSSL(t *testing.T) {
+	t.Run("backward_compatible_without_ip_ssl", func(t *testing.T) {
+		cfg := renderNginxConfig(t, "mirror.example")
+		if strings.Contains(cfg, "ssl default_server;") || strings.Contains(cfg, "server_name _;") {
+			t.Fatalf("unexpected IP default_server block when IP_SSL_CERT/KEY are unset:\n%s", cfg)
+		}
+		if !strings.Contains(cfg, "listen 80 default_server;") || !strings.Contains(cfg, "server_name mirror.example www.mirror.example _;") {
+			t.Fatalf("HTTP server block must be default_server for ACME IP challenges:\n%s", cfg)
+		}
+		if strings.Count(cfg, "proxy_set_header X-Forwarded-Host mirror.example;") != 2 {
+			t.Fatalf("expected X-Forwarded-Host fixed to mirror.example in server and /assets/:\n%s", cfg)
+		}
+		if strings.Contains(cfg, "X-Forwarded-Host $host;") {
+			t.Fatalf("X-Forwarded-Host must not use $host:\n%s", cfg)
+		}
+	})
+
+	t.Run("with_ip_ssl_and_proxy_include", func(t *testing.T) {
+		incPath := filepath.Join(t.TempDir(), "proxy.conf")
+		cfg := renderNginxConfig(t, "mirror.example",
+			"IP_SSL_CERT=/tmp/ip-fullchain.pem",
+			"IP_SSL_KEY=/tmp/ip-privkey.pem",
+			"PROXY_INCLUDE_FILE="+incPath,
+		)
+		var ipBlock, domainBlock string
+		for _, block := range extractNginxBlocks(cfg, "server {") {
+			if strings.Contains(block, "listen 443 ssl default_server;") {
+				ipBlock = block
+			} else if strings.Contains(block, "server_name mirror.example;") && strings.Contains(block, "ssl;") {
+				domainBlock = block
+			}
+		}
+		if ipBlock == "" || !strings.Contains(ipBlock, "server_name _;") ||
+			!strings.Contains(ipBlock, "ssl_certificate     /tmp/ip-fullchain.pem;") ||
+			!strings.Contains(ipBlock, "ssl_certificate_key /tmp/ip-privkey.pem;") ||
+			!strings.Contains(ipBlock, "include "+incPath+";") {
+			t.Fatalf("unexpected IP HTTPS default_server block:\n%s", ipBlock)
+		}
+		if domainBlock == "" || !strings.Contains(domainBlock, "include "+incPath+";") {
+			t.Fatalf("domain HTTPS server block missing shared include:\n%s", domainBlock)
+		}
+		incBytes, err := os.ReadFile(incPath)
+		if err != nil {
+			t.Fatalf("read proxy include file: %v", err)
+		}
+		if strings.Count(string(incBytes), "proxy_set_header X-Forwarded-Host mirror.example;") != 2 {
+			t.Fatalf("proxy include missing fixed X-Forwarded-Host:\n%s", incBytes)
+		}
+	})
+
+	t.Run("validation_rejects_partial_or_invalid_paths", func(t *testing.T) {
+		for _, env := range [][]string{
+			{"IP_SSL_CERT=/tmp/ip.pem"},
+			{"IP_SSL_KEY=/tmp/ip.key"},
+			{"IP_SSL_CERT=relative.pem", "IP_SSL_KEY=/tmp/ip.key"},
+			{"IP_SSL_CERT=/tmp/ip.pem", "IP_SSL_KEY=/tmp/ip;bad.key"},
+			{"PROXY_INCLUDE_FILE=relative.conf"},
+		} {
+			cmd := exec.Command("bash", "render.sh", "mirror.example")
+			cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, env...)
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Errorf("expected render.sh to reject %v, got config:\n%s", env, out)
+			}
+		}
+	})
+}
+
+func TestNginxLiveIPSSL(t *testing.T) {
+	nginxBin, err := exec.LookPath("nginx")
+	if err != nil {
+		t.Skip("nginx not found in PATH; live nginx tests run in tests/native-nginx.sh")
+	}
+	ok, verOut := checkNginxVersionAtLeast(t, nginxBin, 1, 27, 3)
+	if !ok {
+		t.Skipf("nginx >= 1.27.3 required for upstream resolve; got: %s", strings.TrimSpace(verOut))
+	}
+
+	work := t.TempDir()
+	domainCert, domainKey, domainTLS, domainRoots := generateTestCert(t, work, []string{"mirror.test", "www.mirror.test", "origin.test"})
+	ipCert, ipKey, ipRoots := generateTestIPCert(t, work, []net.IP{net.ParseIP("127.0.0.1")})
+	acmeRoot := filepath.Join(work, "acme")
+	challengeDir := filepath.Join(acmeRoot, ".well-known", "acme-challenge")
+	if err := os.MkdirAll(challengeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(challengeDir, "ip-token"), []byte("ok-token"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dnsAddr := startLocalDNS(t, "origin.test")
+
+	origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/os/releases/latest":
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Seen-Forwarded-Host", r.Header.Get("X-Forwarded-Host"))
+			w.Header().Set("X-Seen-Host", r.Host)
+			_, _ = io.WriteString(w, `{"tag":"v1.2.3","manifest_url":"https://origin.test/assets/releases/v1.2.3/manifest.json","signature_url":"https://origin.test/assets/releases/v1.2.3/manifest.json.sig"}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	origin.TLS = &tls.Config{Certificates: []tls.Certificate{domainTLS}}
+	origin.StartTLS()
+	defer origin.Close()
+	originPort := origin.Listener.Addr().(*net.TCPAddr).Port
+
+	runDir := filepath.Join(work, "run")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ports := reserveDualStackPorts(t, 2)
+	httpPort, httpsPort := ports[0], ports[1]
+	proxyInc := filepath.Join(runDir, "proxy.conf")
+	mirrorConf := renderNginxConfig(t, "mirror.test",
+		"ORIGIN_DOMAIN=origin.test",
+		"DOWNLOAD_CDN_DOMAIN=downloads.test",
+		"CACHE_ENABLED=false",
+		"SSL_CERT="+domainCert,
+		"SSL_KEY="+domainKey,
+		"IP_SSL_CERT="+ipCert,
+		"IP_SSL_KEY="+ipKey,
+		"PROXY_INCLUDE_FILE="+proxyInc,
+		"ACME_ROOT="+acmeRoot,
+		"CA_BUNDLE="+domainCert,
+		"RESOLVER="+dnsAddr,
+		"HTTP_PORT="+strconv.Itoa(httpPort),
+		"HTTPS_PORT="+strconv.Itoa(httpsPort),
+		"ORIGIN_HTTPS_PORT="+strconv.Itoa(originPort),
+	)
+	mirrorConfPath := filepath.Join(runDir, "mirror.conf")
+	if err := os.WriteFile(mirrorConfPath, []byte(mirrorConf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mainConf := fmt.Sprintf(`daemon off;
+pid %s/nginx.pid;
+error_log stderr info;
+events {}
+http {
+    access_log off;
+    client_body_temp_path %s/client_temp;
+    proxy_temp_path %s/proxy_temp;
+    fastcgi_temp_path %s/fastcgi_temp;
+    uwsgi_temp_path %s/uwsgi_temp;
+    scgi_temp_path %s/scgi_temp;
+    include %s;
+}
+`, runDir, runDir, runDir, runDir, runDir, runDir, mirrorConfPath)
+	mainConfPath := filepath.Join(runDir, "nginx.conf")
+	if err := os.WriteFile(mainConfPath, []byte(mainConf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(nginxBin, "-t", "-e", "stderr", "-p", runDir+"/", "-c", mainConfPath).CombinedOutput(); err != nil {
+		t.Fatalf("nginx -t failed: %v\n%s", err, out)
+	}
+	logPath := filepath.Join(runDir, "nginx.log")
+	logFile, err := os.Create(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(nginxBin, "-e", "stderr", "-p", runDir+"/", "-c", mainConfPath)
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		_ = logFile.Close()
+		t.Fatal(err)
+	}
+	_ = logFile.Close()
+	t.Cleanup(func() {
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			<-done
+		}
+		if t.Failed() {
+			if data, err := os.ReadFile(logPath); err == nil {
+				t.Logf("nginx logs:\n%s", data)
+			}
+		}
+	})
+
+	ready := false
+	for range 50 {
+		conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", httpsPort), 100*time.Millisecond)
+		if err == nil {
+			_ = conn.Close()
+			ready = true
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatalf("nginx did not listen on %d", httpsPort)
+	}
+
+	noFollow := func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
+
+	// 1) No-SNI IP HTTPS request (Go does not send SNI for IP literals) with NO custom Host header.
+	ipClient := &http.Client{
+		Timeout:       5 * time.Second,
+		CheckRedirect: noFollow,
+		Transport: &http.Transport{
+			DisableCompression: true,
+			TLSClientConfig:    &tls.Config{RootCAs: ipRoots},
+		},
+	}
+	defer ipClient.CloseIdleConnections()
+
+	resp, err := ipClient.Get(fmt.Sprintf("https://127.0.0.1:%d/api/v1/os/releases/latest", httpsPort))
+	if err != nil {
+		t.Fatalf("no-SNI IP HTTPS request failed: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("no-SNI IP HTTPS status=%d location=%q body=%s", resp.StatusCode, resp.Header.Get("Location"), body)
+	}
+	if got := resp.Header.Get("X-Seen-Forwarded-Host"); got != "mirror.test" {
+		t.Fatalf("X-Forwarded-Host = %q, want mirror.test", got)
+	}
+	if got := resp.Header.Get("X-Seen-Host"); got != "origin.test" {
+		t.Fatalf("Host = %q, want origin.test", got)
+	}
+	if !bytes.Contains(body, []byte(`"manifest_url":"https://mirror.test/assets/releases/v1.2.3/manifest.json"`)) {
+		t.Fatalf("manifest URL was not rewritten to mirror.test: %s", body)
+	}
+	if resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 || len(resp.TLS.PeerCertificates[0].IPAddresses) == 0 {
+		t.Fatalf("expected IP-SAN certificate on no-SNI request")
+	}
+
+	// 2) No-SNI IP HTTPS download redirect returns 307 to downloads.test.
+	dlReq, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("https://127.0.0.1:%d/assets/releases/v1.2.3/manifest.json", httpsPort), nil)
+	dlReq.Header.Set("X-Gizlet-Download-Redirect", "1")
+	dlResp, err := ipClient.Do(dlReq)
+	if err != nil {
+		t.Fatalf("no-SNI redirect request failed: %v", err)
+	}
+	dlResp.Body.Close()
+	if dlResp.StatusCode != http.StatusTemporaryRedirect || dlResp.Header.Get("Location") != "https://downloads.test/assets/releases/v1.2.3/manifest.json" {
+		t.Fatalf("no-SNI download redirect got %d Location=%q", dlResp.StatusCode, dlResp.Header.Get("Location"))
+	}
+
+	// 3) Domain SNI continues serving the domain cert and www keeps returning 301.
+	for _, tc := range []struct {
+		host     string
+		wantCode int
+		wantLoc  string
+	}{
+		{"mirror.test", http.StatusOK, ""},
+		{"www.mirror.test", http.StatusMovedPermanently, "https://mirror.test/api/v1/os/releases/latest"},
+	} {
+		domClient := &http.Client{
+			Timeout:       5 * time.Second,
+			CheckRedirect: noFollow,
+			Transport: &http.Transport{
+				DisableCompression: true,
+				TLSClientConfig:    &tls.Config{RootCAs: domainRoots, ServerName: tc.host},
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					var d net.Dialer
+					return d.DialContext(ctx, "tcp4", fmt.Sprintf("127.0.0.1:%d", httpsPort))
+				},
+			},
+		}
+		r, err := domClient.Get("https://" + tc.host + "/api/v1/os/releases/latest")
+		domClient.CloseIdleConnections()
+		if err != nil {
+			t.Fatalf("domain request for %s failed: %v", tc.host, err)
+		}
+		r.Body.Close()
+		if r.StatusCode != tc.wantCode || r.Header.Get("Location") != tc.wantLoc {
+			t.Fatalf("domain %s got %d Location=%q, want %d %q", tc.host, r.StatusCode, r.Header.Get("Location"), tc.wantCode, tc.wantLoc)
+		}
+		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || len(r.TLS.PeerCertificates[0].DNSNames) == 0 {
+			t.Fatalf("domain %s did not receive domain certificate", tc.host)
+		}
+	}
+
+	// 4) Plain HTTP ACME challenge works on bare IP (default_server).
+	httpResp, err := (&http.Client{Timeout: 5 * time.Second}).Get(fmt.Sprintf("http://127.0.0.1:%d/.well-known/acme-challenge/ip-token", httpPort))
+	if err != nil {
+		t.Fatalf("HTTP ACME challenge request failed: %v", err)
+	}
+	acmeBody, _ := io.ReadAll(httpResp.Body)
+	httpResp.Body.Close()
+	if httpResp.StatusCode != http.StatusOK || string(acmeBody) != "ok-token" {
+		t.Fatalf("HTTP ACME challenge got %d %q", httpResp.StatusCode, acmeBody)
+	}
+}

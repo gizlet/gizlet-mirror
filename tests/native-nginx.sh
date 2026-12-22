@@ -27,6 +27,11 @@ trap cleanup EXIT
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=mirror.test \
   -addext 'subjectAltName=DNS:mirror.test,DNS:www.mirror.test,DNS:origin.test,DNS:hk.origin.test' \
   -keyout "$work/key.pem" -out "$work/cert.pem" 2>"$work/openssl.log"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj / \
+  -addext 'subjectAltName=IP:127.0.0.1' \
+  -keyout "$work/ip-key.pem" -out "$work/ip-cert.pem" 2>>"$work/openssl.log"
+mkdir -p "$work/acme/.well-known/acme-challenge"
+printf 'ip-acme-ok' > "$work/acme/.well-known/acme-challenge/probe"
 
 "$dnsmasq" --conf-file=/dev/null --keep-in-foreground --bind-interfaces \
   --listen-address=127.0.0.1 --port="$dns_port" --no-resolv \
@@ -741,6 +746,41 @@ for bad_tok in 'short' 'has space 0123456789' 'has"quote0123456789' 'has;semi012
 done
 if DOWNLOAD_CDN_DOMAIN=downloads.test DOWNLOAD_ORIGIN_AUTH_TOKEN="$origin_token" DOWNLOAD_REQUIRE_ORIGIN_AUTH=invalid "$here/render.sh" mirror.test > /dev/null 2>"$work/invalid.log"; then
   echo 'accepted invalid DOWNLOAD_REQUIRE_ORIGIN_AUTH value' >&2
+  exit 1
+fi
+
+kill "${pids[2]}"
+wait "${pids[2]}"
+unset 'pids[2]'
+DOWNLOAD_CDN_DOMAIN=downloads.test CACHE_ENABLED=false \
+  IP_SSL_CERT="$work/ip-cert.pem" IP_SSL_KEY="$work/ip-key.pem" \
+  PROXY_INCLUDE_FILE="$work/proxy.conf" ACME_ROOT="$work/acme" start_mirror
+for _ in {1..15}; do
+  if curl -fsS --noproxy '*' --max-time 3 --cacert "$work/ip-cert.pem" \
+    -D "$work/headers" -o "$work/body" "https://127.0.0.1:$https_port/api/v1/os/releases/latest" 2>/dev/null; then break; fi
+  sleep 1
+done
+grep -q '^HTTP/.* 200' "$work/headers"
+tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Forwarded-Host: mirror.test'
+grep -Fq '"manifest_url":"https://mirror.test/assets/releases/v1.2.3/manifest.json"' "$work/body"
+curl -fsS --noproxy '*' --max-time 3 --cacert "$work/ip-cert.pem" \
+  -H 'X-Gizlet-Download-Redirect: 1' -D "$work/headers" -o /dev/null \
+  "https://127.0.0.1:$https_port/assets/releases/v1.2.3/artifact"
+grep -q '^HTTP/.* 307' "$work/headers"
+tr -d '\r' < "$work/headers" | grep -Fxqi 'Location: https://downloads.test/assets/releases/v1.2.3/artifact'
+request mirror.test /api/v1/os/releases/latest
+grep -q '^HTTP/.* 200' "$work/headers"
+request www.mirror.test /device
+grep -q '^HTTP/.* 301' "$work/headers"
+grep -qi '^Location: https://mirror.test/device' "$work/headers"
+acme_body="$(curl -fsS --noproxy '*' --max-time 3 "http://127.0.0.1:$http_port/.well-known/acme-challenge/probe")"
+[[ "$acme_body" == ip-acme-ok ]]
+if IP_SSL_CERT="$work/ip-cert.pem" "$here/render.sh" mirror.test > /dev/null 2>"$work/invalid.log"; then
+  echo 'accepted IP_SSL_CERT without IP_SSL_KEY' >&2
+  exit 1
+fi
+if IP_SSL_KEY="$work/ip-key.pem" "$here/render.sh" mirror.test > /dev/null 2>"$work/invalid.log"; then
+  echo 'accepted IP_SSL_KEY without IP_SSL_CERT' >&2
   exit 1
 fi
 

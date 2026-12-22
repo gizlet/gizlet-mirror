@@ -12,5 +12,5 @@ LABEL org.opencontainers.image.source="https://github.com/gizlet/gizlet-mirror"
 RUN apk add --no-cache bash su-exec
 COPY --from=build /s3-cache /usr/local/bin/s3-cache
 COPY --chmod=755 start.sh render.sh /usr/local/bin/
-COPY nginx.conf.template /usr/local/bin/
+COPY nginx.conf.template proxy.conf.template /usr/local/bin/
 ENTRYPOINT ["/usr/local/bin/start.sh"]
