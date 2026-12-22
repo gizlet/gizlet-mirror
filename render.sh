@@ -102,6 +102,9 @@ esac
 
 ssl_cert="${SSL_CERT:-/etc/letsencrypt/live/$mirror/fullchain.pem}"
 ssl_key="${SSL_KEY:-/etc/letsencrypt/live/$mirror/privkey.pem}"
+ip_ssl_cert="${IP_SSL_CERT:-}"
+ip_ssl_key="${IP_SSL_KEY:-}"
+proxy_include_file="${PROXY_INCLUDE_FILE:-}"
 ca_bundle="${CA_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}"
 resolver="${RESOLVER:-1.1.1.1 8.8.8.8}"
 acme_root="${ACME_ROOT:-/var/www/acme}"
@@ -135,6 +138,21 @@ case "${CACHE_ENABLED-true}" in
   *) echo "CACHE_ENABLED must be true or false" >&2; exit 2 ;;
 esac
 
+if [[ ( -n "$ip_ssl_cert" && -z "$ip_ssl_key" ) || ( -z "$ip_ssl_cert" && -n "$ip_ssl_key" ) ]]; then
+  echo 'set both IP_SSL_CERT and IP_SSL_KEY, or neither' >&2
+  exit 2
+fi
+ip_ssl_filter='/^@IP_SSL_BEGIN@$/,/^@IP_SSL_END@$/d'
+if [[ -n "$ip_ssl_cert" ]]; then
+  ip_ssl_filter=''
+  for v in "$ip_ssl_cert" "$ip_ssl_key"; do
+    [[ "$v" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "not an absolute path of plain characters: $v" >&2; exit 2; }
+  done
+fi
+if [[ -n "$proxy_include_file" ]]; then
+  [[ "$proxy_include_file" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "not an absolute path of plain characters: $proxy_include_file" >&2; exit 2; }
+fi
+
 for v in "$ssl_cert" "$ssl_key" "$ca_bundle" "$acme_root"; do
   [[ "$v" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "not an absolute path of plain characters: $v" >&2; exit 2; }
 done
@@ -149,39 +167,62 @@ done
 
 # Every value is checked above to hold no sed metacharacters but "." and "/" ("|" is the delimiter).
 re() { printf '%s' "$1" | sed 's/\./\\\\./g'; }
-sed \
-  -e "$cdn_filter" \
-  -e "$origin_auth_filter" \
-  -e "$cdn_redirect_open_filter" \
-  -e "$cdn_redirect_transition_filter" \
-  -e "$cdn_redirect_strict_filter" \
-  -e '/^@CDN_.*@$/d' \
-  -e '/^@ORIGIN_AUTH_.*@$/d' \
-  -e "s|@DOWNLOAD_CDN@|$cdn|g" \
-  -e "s|@STORE_ART_CDN@|$art_cdn|g" \
-  -e "s|@DOWNLOAD_ORIGIN_AUTH_TOKEN@|$origin_auth_token|g" \
-  -e "$cache_filter" \
-  -e '/^@CACHE_.*@$/d' \
-  -e "s|@MIRROR_RE@|$(re "$mirror")|g" \
-  -e "s|@ORIGIN_RE@|$(re "$origin")|g" \
-  -e "s|@MIRROR@|$mirror|g" \
-  -e "s|@ORIGIN@|$origin|g" \
-  -e "s|@SITE_DOMAIN@|$site_domain|g" \
-  -e "s|@SITE_SERVER_NAMES@|$site_server_names|g" \
-  -e "s|@SITE_RESPONSE@|$site_response|g" \
-  -e "s|@SSL_CERT@|$ssl_cert|g" \
-  -e "s|@SSL_KEY@|$ssl_key|g" \
-  -e "s|@CA_BUNDLE@|$ca_bundle|g" \
-  -e "s|@RESOLVER@|$resolver|g" \
-  -e "s|@ACME_ROOT@|$acme_root|g" \
-  -e "s|@HTTPS_PORT@|$https_port|g" \
-  -e "s|@HTTP_PORT@|$http_port|g" \
-  -e "s|@ORIGIN_HTTPS_PORT@|$origin_https_port|g" \
-  -e "s|@CACHE_PATH@|$cache_path|g" \
-  -e "s|@CACHE_MAX_SIZE@|$cache_max_size|g" \
-  -e "s|@CACHE_MIN_FREE@|$cache_min_free|g" \
-  -e "s|@CACHE_INACTIVE@|$cache_inactive|g" \
-  -e "s|@DOWNLOAD_BUFFERING@|$download_buffering|g" \
-  -e "s|@ASSET_UPSTREAM@|$asset_upstream|g" \
-  -e "s|@SERVE_SITE@|${SERVE_SITE-true}|g" \
-  "$here/nginx.conf.template"
+render_template() {
+  sed \
+    -e "$cdn_filter" \
+    -e "$origin_auth_filter" \
+    -e "$cdn_redirect_open_filter" \
+    -e "$cdn_redirect_transition_filter" \
+    -e "$cdn_redirect_strict_filter" \
+    -e "$ip_ssl_filter" \
+    -e '/^@CDN_.*@$/d' \
+    -e '/^@ORIGIN_AUTH_.*@$/d' \
+    -e '/^@IP_SSL_.*@$/d' \
+    -e "s|@DOWNLOAD_CDN@|$cdn|g" \
+    -e "s|@STORE_ART_CDN@|$art_cdn|g" \
+    -e "s|@DOWNLOAD_ORIGIN_AUTH_TOKEN@|$origin_auth_token|g" \
+    -e "$cache_filter" \
+    -e '/^@CACHE_.*@$/d' \
+    -e "s|@MIRROR_RE@|$(re "$mirror")|g" \
+    -e "s|@ORIGIN_RE@|$(re "$origin")|g" \
+    -e "s|@MIRROR@|$mirror|g" \
+    -e "s|@ORIGIN@|$origin|g" \
+    -e "s|@SITE_DOMAIN@|$site_domain|g" \
+    -e "s|@SITE_SERVER_NAMES@|$site_server_names|g" \
+    -e "s|@SITE_RESPONSE@|$site_response|g" \
+    -e "s|@SSL_CERT@|$ssl_cert|g" \
+    -e "s|@SSL_KEY@|$ssl_key|g" \
+    -e "s|@IP_SSL_CERT@|$ip_ssl_cert|g" \
+    -e "s|@IP_SSL_KEY@|$ip_ssl_key|g" \
+    -e "s|@CA_BUNDLE@|$ca_bundle|g" \
+    -e "s|@RESOLVER@|$resolver|g" \
+    -e "s|@ACME_ROOT@|$acme_root|g" \
+    -e "s|@HTTPS_PORT@|$https_port|g" \
+    -e "s|@HTTP_PORT@|$http_port|g" \
+    -e "s|@ORIGIN_HTTPS_PORT@|$origin_https_port|g" \
+    -e "s|@CACHE_PATH@|$cache_path|g" \
+    -e "s|@CACHE_MAX_SIZE@|$cache_max_size|g" \
+    -e "s|@CACHE_MIN_FREE@|$cache_min_free|g" \
+    -e "s|@CACHE_INACTIVE@|$cache_inactive|g" \
+    -e "s|@DOWNLOAD_BUFFERING@|$download_buffering|g" \
+    -e "s|@ASSET_UPSTREAM@|$asset_upstream|g" \
+    -e "s|@SERVE_SITE@|${SERVE_SITE-true}|g" \
+    "$1"
+}
+
+proxy_rendered="$(render_template "$here/proxy.conf.template")"
+if [[ -n "$proxy_include_file" ]]; then
+  printf '%s\n' "$proxy_rendered" > "$proxy_include_file"
+  proxy_snippet="    include $proxy_include_file;"
+else
+  proxy_snippet="$proxy_rendered"
+fi
+
+rendered="$(render_template "$here/nginx.conf.template")"
+while IFS= read -r line; do
+  if [[ "$line" == "@PROXY_CONFIG@" ]]; then
+    printf '%s\n' "$proxy_snippet"
+  else
+    printf '%s\n' "$line"
+  fi
+done <<< "$rendered"

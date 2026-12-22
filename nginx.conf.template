@@ -132,9 +132,9 @@ map "$gizlet_origin_authorized:$gizlet_direct_download_path" $gizlet_deny_direct
 
 # Plain HTTP: ACME challenges for the certificate, everything else to HTTPS.
 server {
-    listen @HTTP_PORT@;
-    listen [::]:@HTTP_PORT@;
-    server_name @MIRROR@ www.@MIRROR@;
+    listen @HTTP_PORT@ default_server;
+    listen [::]:@HTTP_PORT@ default_server;
+    server_name @MIRROR@ www.@MIRROR@ _;
 
     location /.well-known/acme-challenge/ {
         root @ACME_ROOT@;
@@ -158,6 +158,22 @@ server {
     return @SITE_RESPONSE@;
 }
 
+@IP_SSL_BEGIN@
+# Direct IP HTTPS (no SNI): presents the IP certificate and serves the mirror directly.
+server {
+    listen @HTTPS_PORT@ ssl default_server;
+    listen [::]:@HTTPS_PORT@ ssl default_server;
+    http2 on;
+    server_name _;
+
+    ssl_certificate     @IP_SSL_CERT@;
+    ssl_certificate_key @IP_SSL_KEY@;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+@PROXY_CONFIG@
+}
+@IP_SSL_END@
+
 # The API and optional site: rewrite absolute URLs in pages, scripts and JSON.
 server {
     listen @HTTPS_PORT@ ssl;
@@ -169,130 +185,7 @@ server {
     ssl_certificate_key @SSL_KEY@;
     ssl_protocols       TLSv1.2 TLSv1.3;
 
-    client_max_body_size 1m;
-
-    # Every proxy_set_header is here: one in a location would drop all of these.
-    proxy_http_version 1.1;
-    proxy_set_header Connection "";
-    proxy_set_header Host @ORIGIN@;
-    proxy_set_header Origin $gizlet_mirror_origin;
-    proxy_set_header Referer $gizlet_mirror_referer;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Host $host;
-    proxy_set_header X-Forwarded-Proto https;
-    proxy_set_header X-Gizlet-Client-IP $remote_addr;
-    # Only advertise the configured image host. Empty also strips any client value.
-    proxy_set_header X-Gizlet-Store-Art-CDN "@STORE_ART_CDN@";
-    # Uncompressed answers, so sub_filter can rewrite them; gzip below compresses them again.
-    proxy_set_header Accept-Encoding "";
-
-    proxy_ssl_server_name on;
-    proxy_ssl_name @ORIGIN@;
-    proxy_ssl_verify on;
-    proxy_ssl_verify_depth 3;
-    proxy_ssl_trusted_certificate @CA_BUNDLE@;
-    proxy_ssl_protocols TLSv1.2 TLSv1.3;
-    proxy_ssl_session_reuse on;
-
-    proxy_redirect "~^https://@ORIGIN_RE@(?<sp>[/?#].*)?$" "https://@SITE_DOMAIN@${sp}";
-    # Better Auth's cookies are for @ORIGIN@ and its subdomains (a leading dot is ignored).
-    proxy_cookie_domain @ORIGIN@ @MIRROR@;
-
-    proxy_hide_header Access-Control-Allow-Origin;
-    add_header Access-Control-Allow-Origin $gizlet_mirror_acao always;
-
-    gzip on;
-    gzip_vary on;
-    gzip_proxied any;
-    gzip_types application/json text/javascript application/javascript text/css text/plain;
-
-    location ~ ^/api/v1/(models|chat/completions|audio/(voices|speech))$ {
-        proxy_buffering off;
-        proxy_pass https://gizlet_mirror_site;
-    }
-
-    location = /api/v1/audio/transcriptions {
-        client_max_body_size 26m;
-        proxy_request_buffering off;
-        proxy_buffering off;
-        proxy_pass https://gizlet_mirror_site;
-    }
-
-    # Hosted & GitHub manual build blob uploads (new 16 MiB parts, keeps 65m ceiling for transition).
-    # Their answers hold no URLs; the other build endpoints' JSON (status_url, share_url) goes
-    # through location / and its rewriting.
-    location ~ ^/api/v1/gizlets/(?:gizlet\.io|github\.com)/[^/]+/[^/]+/(?:builds/[0-9]+/)?blobs/ {
-        client_max_body_size 65m;
-        client_body_timeout 300s;
-        proxy_request_buffering off;
-        proxy_buffering off;
-        proxy_send_timeout 300s;
-        proxy_read_timeout 300s;
-        proxy_pass https://gizlet_mirror_site;
-    }
-
-    location / {
-        if ($gizlet_serve_site = 0) { return 404; }
-        sub_filter_types application/json text/javascript application/javascript text/css text/plain;
-        sub_filter_once off;
-        sub_filter_last_modified on;
-        sub_filter "audience=https://@ORIGIN@/api" "audience=https://@ORIGIN@/api";
-        sub_filter "https://@ORIGIN@/api/" "https://@MIRROR@/api/";
-        sub_filter "https://@ORIGIN@/assets/" "https://@MIRROR@/assets/";
-        sub_filter "https://@ORIGIN@" "https://@SITE_DOMAIN@";
-        proxy_pass https://gizlet_mirror_site;
-    }
-
-    location ^~ /assets/ {
-        limit_except GET HEAD { deny all; }
-@CDN_BEGIN@
-        if ($gizlet_redirect_download) {
-            add_header Cache-Control "private, no-store" always;
-            return 307 https://@DOWNLOAD_CDN@$request_uri;
-        }
-@CDN_REDIRECT_STRICT_BEGIN@
-        if ($gizlet_deny_direct_download) {
-            add_header Cache-Control "private, no-store" always;
-            return 403;
-        }
-@CDN_REDIRECT_STRICT_END@
-@CDN_END@
-        gzip off;
-        proxy_set_header Host @ORIGIN@;
-        proxy_set_header Connection "";
-        proxy_set_header Accept-Encoding "";
-        proxy_set_header Cookie "";
-        proxy_set_header X-Gizlet-Download-Redirect "";
-        proxy_set_header X-Gizlet-Store-Art-CDN "";
-@ORIGIN_AUTH_BEGIN@
-        proxy_set_header Authorization $gizlet_upstream_authorization;
-@ORIGIN_AUTH_END@
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Host $host;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header X-Gizlet-Client-IP $remote_addr;
-        proxy_ssl_name @ORIGIN@;
-        proxy_redirect "~^https://@ORIGIN_RE@(/assets/.*)$" "https://@MIRROR@$1";
-        proxy_redirect "~^https://@ORIGIN_RE@(/.*)$" "https://@SITE_DOMAIN@$1";
-        proxy_buffering @DOWNLOAD_BUFFERING@;
-        proxy_max_temp_file_size 0;
-        proxy_read_timeout 300s;
-        proxy_send_timeout 300s;
-@CACHE_BEGIN@
-        proxy_set_header X-Gizlet-Skip-Cache $gizlet_skip_cache;
-        proxy_cache gizlet_downloads;
-        proxy_cache_key "@ORIGIN@$request_uri";
-        proxy_cache_bypass $gizlet_skip_cache;
-        proxy_no_cache $gizlet_skip_cache $gizlet_skip_store;
-        proxy_cache_valid 200 1d;
-        proxy_cache_lock on;
-        proxy_cache_lock_age 300s;
-        proxy_cache_lock_timeout 300s;
-        proxy_cache_max_range_offset 1;
-        add_header X-Mirror-Cache $upstream_cache_status always;
-@CACHE_END@
-        proxy_pass @ASSET_UPSTREAM@;
-    }
+@PROXY_CONFIG@
 }
 
 map "@SERVE_SITE@:$uri" $gizlet_serve_site {

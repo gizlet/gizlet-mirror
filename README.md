@@ -31,6 +31,7 @@ With caching enabled, mount a persistent directory or Docker named volume at `/c
 | `ORIGIN_DOMAIN` | `gizlet.io` | Gizlet origin |
 | `SERVE_SITE` | `true` | Set to `false` to serve only the API and downloads |
 | `SSL_CERT`, `SSL_KEY` | `/etc/letsencrypt/live/<mirror>/fullchain.pem`, `privkey.pem` | Mirror certificate and key |
+| `IP_SSL_CERT`, `IP_SSL_KEY` | Unset | Optional IP-SAN certificate and key served on HTTPS `default_server` (for no-SNI `https://<ip>` requests); set both or neither |
 | `CA_BUNDLE` | `/etc/ssl/certs/ca-certificates.crt` | Origin CA bundle |
 | `RESOLVER` | `1.1.1.1 8.8.8.8` | DNS resolvers used by nginx |
 | `ACME_ROOT` | `/var/www/acme` | Webroot for HTTP certificate challenges |
