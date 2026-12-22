@@ -6,3 +6,4 @@
 !start.sh
 !render.sh
 !nginx.conf.template
+!proxy.conf.template

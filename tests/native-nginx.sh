@@ -27,7 +27,10 @@ trap cleanup EXIT
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=mirror.test \
   -addext 'subjectAltName=DNS:mirror.test,DNS:www.mirror.test,DNS:origin.test,DNS:hk.origin.test' \
   -keyout "$work/key.pem" -out "$work/cert.pem" 2>"$work/openssl.log"
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj / \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=127.0.0.1 \
+  -addext 'basicConstraints=critical,CA:TRUE' \
+  -addext 'keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign' \
+  -addext 'extendedKeyUsage=serverAuth' \
   -addext 'subjectAltName=IP:127.0.0.1' \
   -keyout "$work/ip-key.pem" -out "$work/ip-cert.pem" 2>>"$work/openssl.log"
 mkdir -p "$work/acme/.well-known/acme-challenge"
@@ -757,9 +760,13 @@ DOWNLOAD_CDN_DOMAIN=downloads.test CACHE_ENABLED=false \
   PROXY_INCLUDE_FILE="$work/proxy.conf" ACME_ROOT="$work/acme" start_mirror
 for _ in {1..15}; do
   if curl -fsS --noproxy '*' --max-time 3 --cacert "$work/ip-cert.pem" \
-    -D "$work/headers" -o "$work/body" "https://127.0.0.1:$https_port/api/v1/os/releases/latest" 2>/dev/null; then break; fi
+    -D "$work/headers" -o "$work/body" "https://127.0.0.1:$https_port/api/v1/os/releases/latest" 2>"$work/ip-curl.log"; then break; fi
   sleep 1
 done
+if ! grep -q '^HTTP/.* 200' "$work/headers"; then
+  cat "$work/ip-curl.log" >&2
+  cat "$work/headers" >&2
+fi
 grep -q '^HTTP/.* 200' "$work/headers"
 tr -d '\r' < "$work/headers" | grep -Fxqi 'X-Seen-Forwarded-Host: mirror.test'
 grep -Fq '"manifest_url":"https://mirror.test/assets/releases/v1.2.3/manifest.json"' "$work/body"
