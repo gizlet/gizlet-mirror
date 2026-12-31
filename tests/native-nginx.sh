@@ -196,6 +196,14 @@ http {
             return 200 'dmg-bytes';
         }
 
+        location = /assets/github.com/fixture/app/~videos/11111111-2222-3333-4444-555555555555-0123456789abcdef.mp4 {
+            alias $work/asset.gzla;
+            default_type video/mp4;
+            add_header Cache-Control 'public, max-age=31536000, immutable';
+            add_header X-Seen-Authorization "\$http_authorization";
+            add_header X-Seen-Redirect "\$http_x_gizlet_download_redirect";
+        }
+
         location = /assets/macos/latest.json {
             default_type application/json;
             add_header Cache-Control 'no-cache';
@@ -570,6 +578,11 @@ redirected "$asset_pkg?sha256=$asset_sha" -H 'Range: bytes=5-10'
 redirected "$gh_asset_pkg?sha256=$asset_sha"
 redirected "$gh_asset_pkg?sha256=$asset_sha" -H 'X-Gizlet-Download-Redirect: 1'
 redirected "/assets/github.com/gizlet/pm-gta-sa/v0.1.0/io.gizlet.pm-gta-sa-assets-zh-patch.gzla?sha256=$asset_sha"
+video_path="/assets/github.com/fixture/app/~videos/11111111-2222-3333-4444-555555555555-0123456789abcdef.mp4"
+redirected "$video_path"
+redirected "$video_path" -I
+redirected "$video_path" -H 'Range: bytes=0-5'
+redirected "$video_path" -H 'Cookie: session_token=drop'
 for header in 'Authorization: Bearer device-session' 'X-Gizlet-Device: fixture' 'Cookie: session_token=drop'; do
   redirected "$pkg?sha256=$sha" -H "$header"
   redirected "$asset_pkg?sha256=$asset_sha" -H "$header"
@@ -687,11 +700,17 @@ grep -q '^HTTP/.* 200' "$work/headers"
 cmp "$work/artifact" "$work/body"
 request mirror.test /assets/macos/releases/v1.2.3/Gizlet.dmg -H "Authorization: Bearer $origin_token"
 grep -q '^HTTP/.* 200' "$work/headers"
+request mirror.test "$video_path" -H "Authorization: Bearer $origin_token" -H 'Range: bytes=5-10'
+grep -q '^HTTP/.* 206' "$work/headers"
+absent '^X-Seen-Authorization: .'
+printf 'shared' | cmp - "$work/body"
 # Unauthenticated callers still receive 307 on eligible downloads, even if spoofing X-Gizlet-Download-Redirect: 0.
 redirected /assets/releases/v1.2.3/soc/allwinner/h700/gizlet-os-h700.img.gz -H 'X-Gizlet-Download-Redirect: 0'
 redirected /assets/macos/releases/v1.2.3/Gizlet.dmg -H 'X-Gizlet-Download-Redirect: 0'
 redirected "$pkg?sha256=$sha" -H 'X-Gizlet-Download-Redirect: 0'
 redirected "$asset_pkg?sha256=$asset_sha" -H 'X-Gizlet-Download-Redirect: 0'
+redirected "$video_path" -H 'X-Gizlet-Download-Redirect: 0'
+redirected "$video_path" -H 'Authorization: Bearer wrong-origin-token-0000'
 redirected "$artifact" -H 'X-Gizlet-Download-Redirect: 1'
 redirected "$pkg?sha256=$sha" -H 'Authorization: Bearer wrong-origin-token-0000'
 # Unauthenticated direct download bypasses are denied with 403.
@@ -702,6 +721,8 @@ for blocked in \
   "$asset_pkg?sha256=$asset_sha&other=1" \
   "$pkg" \
   "$pkg?sha256=$sha&other=1" \
+  "$video_path?bypass=1" \
+  "/assets/github.com/fixture/app/~videos/noncanonical.webm" \
   "/assets/releases/v1.2.3/soc/allwinner/h700/gizlet-os-h700.img.gz?bypass=1"; do
   request mirror.test "$blocked" --no-fail
   grep -q '^HTTP/.* 403' "$work/headers"
