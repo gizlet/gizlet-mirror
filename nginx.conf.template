@@ -65,6 +65,7 @@ map $request_uri $gizlet_cdn_eligible {
     "~^/assets/releases/v[0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+$" $http_x_gizlet_download_redirect;
     "~^/assets/(?:macos|windows)/releases/v[0-9]+\.[0-9]+\.[0-9]+/[A-Za-z0-9][A-Za-z0-9._-]*\.(?:exe|dmg|zip)$" 1;
     "~^/assets/(?:gizlet\.io|github\.com)/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.+-]*/[A-Za-z0-9_-][A-Za-z0-9_.+-]*\.gzla?\?sha256=[a-f0-9]{64}$" 1;
+    "~^/assets/(?:gizlet\.io|github\.com)/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*/~videos/[0-9a-f-]{36}-[0-9a-f]{16}\.mp4$" 1;
 }
 
 @ORIGIN_AUTH_BEGIN@
@@ -120,6 +121,7 @@ map $uri $gizlet_direct_download_path {
     default 0;
     "~^/assets/releases/" 1;
     "~^/assets/(?:macos|windows)/releases/" 1;
+    "~^/assets/(?:gizlet\.io|github\.com)/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*/~videos/" 1;
     "~*\.(?:gzl|gzla|img\.gz|sqfs|gizlet|exe|dmg|zip|tar\.gz|tgz|xz|zst|iso|img|pkg|msi|appimage)$" 1;
 }
 
